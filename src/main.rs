@@ -125,8 +125,41 @@ fn main() -> ExitCode {
     }
 }
 
+/// The 4-byte WebAssembly magic: `\0asm`.
+const WASM_MAGIC: &[u8; 4] = b"\0asm";
+
 fn read_wasm(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    // Centralized magic check: every command reads through here, so a
+    // non-WASM file is rejected with the same diagnostic everywhere instead
+    // of leaking a raw parser error. Files shorter than the magic (including
+    // empty files) are not WASM modules either.
+    if !bytes.starts_with(WASM_MAGIC) {
+        return Err(format!(
+            "{}: not a WebAssembly module (expected the 4-byte magic \\0asm)",
+            path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Wrap a parser failure for a module that already passed the magic check:
+/// the bytes start with `\0asm`, so a parse failure means the module is
+/// truncated or malformed. The underlying parser message is kept verbatim
+/// after the context.
+fn parse_error(path: &Path, err: impl std::fmt::Display) -> String {
+    format!("{}: truncated or malformed module: {err}", path.display())
+}
+
+/// Render an input-stage failure. In `--json` mode the error is also emitted
+/// as a structured JSON object on stdout, so a JSON consumer always gets
+/// parseable output; the plain `error:` line on stderr (printed by `main`)
+/// is unchanged.
+fn input_error(json: bool, message: String) -> String {
+    if json {
+        let _ = print_json(&serde_json::json!({ "error": message }));
+    }
+    message
 }
 
 /// Validate and assemble explicit protocol inputs for an env-interface-version
@@ -197,9 +230,11 @@ fn require_target_for_gate(fail_if_rejected: bool, has_inputs: bool) -> Result<(
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Inspect { file, json } => {
-            let bytes = read_wasm(&file)?;
-            let mut report = inspect(&bytes, false).map_err(|e| e.to_string())?;
-            report.analysis = Some(analyze(&bytes).map_err(|e| e.to_string())?);
+            let bytes = read_wasm(&file).map_err(|e| input_error(json, e))?;
+            let mut report =
+                inspect(&bytes, false).map_err(|e| input_error(json, parse_error(&file, e)))?;
+            report.analysis =
+                Some(analyze(&bytes).map_err(|e| input_error(json, parse_error(&file, e)))?);
 
             // Single-module structural export observations: facts the inspected
             // module establishes on its own, never change findings (no baseline).
@@ -251,8 +286,9 @@ fn run(cli: Cli) -> Result<(), String> {
             host_pre_release,
             fail_if_rejected,
         } => {
-            let bytes = read_wasm(&file)?;
-            let mut report = inspect_soroban(&bytes, true).map_err(|e| e.to_string())?;
+            let bytes = read_wasm(&file).map_err(|e| input_error(json, e))?;
+            let mut report = inspect_soroban(&bytes, true)
+                .map_err(|e| input_error(json, parse_error(&file, e)))?;
 
             // Explicit protocol inputs. Nothing is assumed: an assessment is
             // produced only when the operator supplies the target protocol.
@@ -377,10 +413,12 @@ fn run(cli: Cli) -> Result<(), String> {
             host_pre_release,
             fail_if_rejected,
         } => {
-            let old_bytes = read_wasm(&old)?;
-            let new_bytes = read_wasm(&new)?;
-            let old_report = inspect(&old_bytes, false).map_err(|e| e.to_string())?;
-            let new_report = inspect(&new_bytes, false).map_err(|e| e.to_string())?;
+            let old_bytes = read_wasm(&old).map_err(|e| input_error(json, e))?;
+            let new_bytes = read_wasm(&new).map_err(|e| input_error(json, e))?;
+            let old_report =
+                inspect(&old_bytes, false).map_err(|e| input_error(json, parse_error(&old, e)))?;
+            let new_report =
+                inspect(&new_bytes, false).map_err(|e| input_error(json, parse_error(&new, e)))?;
             let diff = build_diff(&old_report, &new_report);
 
             // Spec-level diff: only when both specs decode successfully.
@@ -1137,4 +1175,72 @@ fn print_diff(old: &Path, new: &Path, d: &DiffReport) {
 
     println!();
     println!("abi compatibility: structural diff only — see spec-level result below");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_input(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let mut f = tempfile::Builder::new()
+            .suffix(".wasm")
+            .tempfile()
+            .expect("temp file");
+        f.write_all(bytes).expect("write input");
+        f
+    }
+
+    #[test]
+    fn read_wasm_rejects_text_file() {
+        let f = write_input(b"hello\n");
+        let err = read_wasm(f.path()).expect_err("text is not wasm");
+        assert!(
+            err.contains("not a WebAssembly module"),
+            "text file must say so: {err}"
+        );
+    }
+
+    #[test]
+    fn read_wasm_rejects_empty_and_short_files() {
+        for bytes in [b"".as_slice(), b"\0as".as_slice()] {
+            let f = write_input(bytes);
+            let err = read_wasm(f.path()).expect_err("short file is not wasm");
+            assert!(
+                err.contains("not a WebAssembly module"),
+                "short file must say so: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_wasm_rejects_wrong_magic() {
+        let f = write_input(&[0xff, 0xff, 0xff, 0xff]);
+        let err = read_wasm(f.path()).expect_err("wrong magic is not wasm");
+        assert!(
+            err.contains("not a WebAssembly module"),
+            "wrong magic must say so: {err}"
+        );
+    }
+
+    #[test]
+    fn read_wasm_accepts_correct_magic() {
+        // Magic + version only: the smallest valid header. Truncation past
+        // the magic is the parser's job, not read_wasm's.
+        let f = write_input(b"\0asm\x01\0\0\0");
+        assert!(read_wasm(f.path()).is_ok());
+    }
+
+    #[test]
+    fn parse_error_wraps_parser_message() {
+        let msg = parse_error(Path::new("x.wasm"), "unexpected end-of-file");
+        assert!(
+            msg.contains("truncated or malformed module"),
+            "context must be present: {msg}"
+        );
+        assert!(
+            msg.contains("unexpected end-of-file"),
+            "parser message must be kept verbatim: {msg}"
+        );
+    }
 }
