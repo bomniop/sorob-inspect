@@ -21,6 +21,28 @@ const MAX_SPEC_LEN: usize = 0x1000000; // 16 MiB, matches soroban-spec Limits.le
 /// Maximum XDR nesting depth, matches soroban-spec Limits.depth.
 const MAX_SPEC_DEPTH: u32 = 500;
 
+/// Stable code for the duplicate custom-section diagnostic (issue #4).
+pub const DUPLICATE_CONTRACT_SECTION_CODE: &str = "duplicate_contract_section";
+
+/// A duplicate `contractspecv0` / `contractenvmetav0` custom section.
+///
+/// Structural only: reports that more than one section with the same name
+/// exists and confirms the first one is used. The first-wins behavior is a
+/// compatibility decision (issue #4) and is unchanged — this only adds
+/// visibility, so a second section the author intended (or a broken
+/// toolchain merge) is no longer silent.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DuplicateSectionDiagnostic {
+    /// Stable code: `duplicate_contract_section`.
+    pub code: String,
+    /// Custom-section name: `contractspecv0` or `contractenvmetav0`.
+    pub section: String,
+    /// Number of sections with this name found in the module.
+    pub occurrences: usize,
+    /// Human-readable explanation: the count plus the first-wins confirmation.
+    pub message: String,
+}
+
 /// Outcome of a Soroban-specific validation pass.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SorobanReport {
@@ -41,6 +63,11 @@ pub struct SorobanReport {
     /// declared interface version. Present only when that section exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env_meta: Option<EnvMetaReport>,
+    /// Duplicate `contractspecv0` / `contractenvmetav0` sections, if any.
+    /// Empty — and omitted from JSON — for normal modules. Present only when
+    /// a section name occurs more than once; the first section is used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_sections: Vec<DuplicateSectionDiagnostic>,
     /// Human-readable summary of Soroban-relevant observations.
     pub summary: String,
 }
@@ -398,6 +425,10 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
     // contract's declared interface version from its first entry.
     let env_meta = decode_env_meta_from_wasm(bytes)?;
 
+    // Duplicate sections: first-wins is unchanged, but a second section is an
+    // anomaly worth surfacing instead of silently ignoring (issue #4).
+    let duplicate_sections = duplicate_section_diagnostics(bytes)?;
+
     let mut summary = match (&spec, has_contract_spec, has_contract_env_meta) {
         (Some(s), true, true) => format!(
             "Soroban contract artifact: {} function(s), {} type(s), {} event(s) decoded from contractspecv0.",
@@ -429,6 +460,10 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
         }
     }
 
+    for d in &duplicate_sections {
+        summary.push_str(&format!(" {}", d.message));
+    }
+
     Ok(SorobanReport {
         wasm,
         has_contract_spec,
@@ -436,6 +471,7 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
         spec,
         consistency,
         env_meta,
+        duplicate_sections,
         summary,
     })
 }
@@ -450,21 +486,72 @@ pub fn decode_spec_from_wasm(bytes: &[u8]) -> Result<SpecReport, SorobanError> {
     decode_spec_raw(&raw)
 }
 
+/// Find the first custom section named `name` and count all occurrences.
+///
+/// First-wins: only the first payload is returned; the count lets callers
+/// surface duplicates as a diagnostic instead of silently ignoring them
+/// (issue #4). The whole module is scanned — unlike the old early-return
+/// loops — so a duplicate later in the module is never missed. That is safe
+/// here because every caller already fully parsed the module first
+/// (`inspect_soroban` via `inspect`, `diff` via `inspect`), so a malformed
+/// module errors before extraction is reached.
+fn find_named_custom_section(
+    bytes: &[u8],
+    name: &str,
+) -> Result<(Option<Vec<u8>>, usize), SorobanError> {
+    let mut first: Option<Vec<u8>> = None;
+    let mut count = 0;
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        let payload =
+            payload.map_err(|e| SorobanError::Wasm(InspectError::Malformed(e.to_string())))?;
+        if let wasmparser::Payload::CustomSection(section) = payload {
+            if section.name() == name {
+                count += 1;
+                if first.is_none() {
+                    first = Some(section.data().to_vec());
+                }
+            }
+        }
+    }
+    Ok((first, count))
+}
+
+/// Detect duplicate `contractspecv0` / `contractenvmetav0` custom sections.
+///
+/// One diagnostic per duplicated name, in deterministic order
+/// (`contractspecv0` first). Empty for normal modules — a single section, or
+/// none, produces no noise. First-wins behavior is unchanged; this only adds
+/// visibility (issue #4).
+///
+/// # Errors
+/// Propagates a WASM parse error for a malformed module.
+pub fn duplicate_section_diagnostics(
+    bytes: &[u8],
+) -> Result<Vec<DuplicateSectionDiagnostic>, SorobanError> {
+    let mut diagnostics = Vec::new();
+    for name in ["contractspecv0", "contractenvmetav0"] {
+        let (_, count) = find_named_custom_section(bytes, name)?;
+        if count > 1 {
+            diagnostics.push(DuplicateSectionDiagnostic {
+                code: DUPLICATE_CONTRACT_SECTION_CODE.to_string(),
+                section: name.to_string(),
+                occurrences: count,
+                message: format!(
+                    "Found {count} `{name}` custom sections; the first section is used and the rest are ignored."
+                ),
+            });
+        }
+    }
+    Ok(diagnostics)
+}
+
 /// Extract the `contractenvmetav0` custom-section payload, if present.
 ///
 /// Returns `Ok(None)` when the section is absent. A present section is never
 /// serialized; only its decoded version is reported.
 fn extract_env_meta_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>, SorobanError> {
-    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
-        let payload =
-            payload.map_err(|e| SorobanError::Wasm(InspectError::Malformed(e.to_string())))?;
-        if let wasmparser::Payload::CustomSection(section) = payload {
-            if section.name() == "contractenvmetav0" {
-                return Ok(Some(section.data().to_vec()));
-            }
-        }
-    }
-    Ok(None)
+    let (first, _) = find_named_custom_section(bytes, "contractenvmetav0")?;
+    Ok(first)
 }
 
 /// Decode the Soroban environment interface version from a module.
@@ -523,23 +610,20 @@ pub fn decode_env_meta_raw(raw: &[u8]) -> EnvMetaReport {
 }
 
 /// Extract the `contractspecv0` custom-section payload.
+///
+/// The first section wins when duplicates exist; see
+/// [`duplicate_section_diagnostics`] for the diagnostic that reports them.
 fn extract_spec_bytes(bytes: &[u8]) -> Result<Vec<u8>, SorobanError> {
-    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
-        let payload =
-            payload.map_err(|e| SorobanError::Wasm(InspectError::Malformed(e.to_string())))?;
-        if let wasmparser::Payload::CustomSection(section) = payload {
-            if section.name() == "contractspecv0" {
-                let data = section.data();
-                if data.len() > MAX_SPEC_LEN {
-                    return Err(SorobanError::SpecTooLarge(data.len()));
-                }
-                return Ok(data.to_vec());
-            }
-        }
+    let (first, _) = find_named_custom_section(bytes, "contractspecv0")?;
+    let Some(data) = first else {
+        return Err(SorobanError::SpecDecode(
+            "contractspecv0 section not found".to_string(),
+        ));
+    };
+    if data.len() > MAX_SPEC_LEN {
+        return Err(SorobanError::SpecTooLarge(data.len()));
     }
-    Err(SorobanError::SpecDecode(
-        "contractspecv0 section not found".to_string(),
-    ))
+    Ok(data)
 }
 
 /// Decode raw XDR spec bytes into structured entries.
@@ -972,6 +1056,133 @@ mod tests {
             report.summary.contains("protocol 21"),
             "summary must mention the decoded version: {}",
             report.summary
+        );
+    }
+
+    // --- duplicate contractspecv0 / contractenvmetav0 sections (issue #4) ---
+
+    /// Append a custom section with `name` and `data` to a module buffer.
+    fn append_custom_section(mut buf: Vec<u8>, name: &[u8], data: &[u8]) -> Vec<u8> {
+        buf.push(0x00); // custom-section id
+        let payload_len = 1 + name.len() + data.len();
+        let mut n = payload_len as u64;
+        loop {
+            let mut byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n != 0 {
+                byte |= 0x80;
+            }
+            buf.push(byte);
+            if n == 0 {
+                break;
+            }
+        }
+        buf.push(name.len() as u8);
+        buf.extend_from_slice(name);
+        buf.extend_from_slice(data);
+        buf
+    }
+
+    #[test]
+    fn duplicate_spec_sections_reported_first_wins() {
+        // First spec is a valid empty spec (zero entries); the second is
+        // garbage that must never be decoded — first-wins, not first-error.
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractspecv0", &[0xff, 0xff, 0xff, 0xff]);
+        let report = inspect_soroban(&wasm, false).expect("parses");
+        assert!(report.has_contract_spec);
+        let spec = report.spec.expect("first spec decoded");
+        assert!(spec.functions.is_empty());
+        assert_eq!(report.duplicate_sections.len(), 1);
+        let d = &report.duplicate_sections[0];
+        assert_eq!(d.code, DUPLICATE_CONTRACT_SECTION_CODE);
+        assert_eq!(d.section, "contractspecv0");
+        assert_eq!(d.occurrences, 2);
+        assert!(d.message.contains("first section is used"));
+        assert!(
+            report.summary.contains("2 `contractspecv0`"),
+            "summary must carry the diagnostic: {}",
+            report.summary
+        );
+    }
+
+    #[test]
+    fn duplicate_env_meta_sections_reported_first_wins() {
+        // First section declares protocol 21; the second declares 22 and
+        // must be ignored.
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(wasm, b"contractenvmetav0", &env_meta_payload(21, 0));
+        wasm = append_custom_section(wasm, b"contractenvmetav0", &env_meta_payload(22, 0));
+        let report = inspect_soroban(&wasm, false).expect("parses");
+        assert!(report.has_contract_env_meta);
+        let em = report.env_meta.expect("env meta present");
+        assert_eq!(em.protocol, Some(21));
+        assert_eq!(report.duplicate_sections.len(), 1);
+        let d = &report.duplicate_sections[0];
+        assert_eq!(d.code, DUPLICATE_CONTRACT_SECTION_CODE);
+        assert_eq!(d.section, "contractenvmetav0");
+        assert_eq!(d.occurrences, 2);
+    }
+
+    #[test]
+    fn three_duplicate_sections_count_all_occurrences() {
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        let diagnostics = duplicate_section_diagnostics(&wasm).expect("parses");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].occurrences, 3);
+    }
+
+    #[test]
+    fn both_sections_duplicated_reports_both_in_order() {
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractenvmetav0", &env_meta_payload(21, 0));
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractenvmetav0", &env_meta_payload(22, 0));
+        let diagnostics = duplicate_section_diagnostics(&wasm).expect("parses");
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics[0].section, "contractspecv0");
+        assert_eq!(diagnostics[1].section, "contractenvmetav0");
+    }
+
+    #[test]
+    fn single_sections_produce_no_duplicate_diagnostic() {
+        // No sections at all, and one of each: both must stay silent.
+        let diagnostics = duplicate_section_diagnostics(EMPTY_WASM).expect("parses");
+        assert!(diagnostics.is_empty());
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(wasm, b"contractspecv0", &[]);
+        wasm = append_custom_section(wasm, b"contractenvmetav0", &env_meta_payload(21, 0));
+        let report = inspect_soroban(&wasm, false).expect("parses");
+        assert!(report.duplicate_sections.is_empty());
+        assert!(
+            !report.summary.contains("duplicate"),
+            "no extra noise for normal modules: {}",
+            report.summary
+        );
+    }
+
+    #[test]
+    fn duplicate_sections_field_is_additive_in_json() {
+        // Present only when a duplicate exists; omitted otherwise, so
+        // existing JSON consumers see no new key for normal modules.
+        let mut dup = EMPTY_WASM.to_vec();
+        dup = append_custom_section(dup, b"contractspecv0", &[]);
+        dup = append_custom_section(dup, b"contractspecv0", &[]);
+        let report = inspect_soroban(&dup, false).expect("parses");
+        let json = serde_json::to_string(&report).expect("serializes");
+        assert!(json.contains("duplicate_contract_section"));
+        assert!(json.contains("\"occurrences\":2"));
+
+        let clean = inspect_soroban(EMPTY_WASM, false).expect("parses");
+        let json = serde_json::to_string(&clean).expect("serializes");
+        assert!(
+            !json.contains("duplicate_sections"),
+            "normal modules must not carry the field: {json}"
         );
     }
 }

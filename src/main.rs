@@ -383,6 +383,9 @@ fn run(cli: Cli) -> Result<(), String> {
                         println!("  not checked: {}", c.not_checked.join(", "));
                     }
                 }
+                for d in &report.duplicate_sections {
+                    println!("duplicate contract section: {}", d.message);
+                }
                 println!("summary: {}", report.summary);
                 println!();
                 println!(

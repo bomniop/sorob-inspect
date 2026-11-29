@@ -83,6 +83,26 @@ Real Soroban contract WASM artifacts used by the integration tests.
 All fixtures are the smallest practical real-contract artifacts; committed as
 binaries intentionally for test stability.
 
+## duplicate_spec.wasm (1415 bytes) — duplicate `contractspecv0`
+
+- Source: `test_soroban.wasm` + a second `contractspecv0` section appended,
+  carrying the spec payload from `udt_contract_a.wasm`
+- Generated with: `python3 tests/fixtures/generate_duplicate_fixtures.py`
+- Purpose: prove the duplicate-section diagnostic fires (`code:
+  duplicate_contract_section`, `occurrences: 2`) and that the first section
+  still wins — `validate` reports 1 function (`hello`), not the
+  UdtContract functions from the second section
+- sha256: `1713ff595751429423aab602b17d7d2ddcc65a272a34ce4396845ee29751ad81`
+
+## duplicate_env_meta.wasm (665 bytes) — duplicate `contractenvmetav0`
+
+- Source: `test_soroban.wasm` + a second `contractenvmetav0` section appended,
+  declaring protocol 29 (the first section declares protocol 28)
+- Generated with: `python3 tests/fixtures/generate_duplicate_fixtures.py`
+- Purpose: prove the duplicate-section diagnostic fires and that the first
+  section still wins — `validate` reports protocol 28, never 29
+- sha256: `c91449b109c332e5f3790a96fa32d44154eb976bc1d578a9b012a0815ea2adb9`
+
 ## Reproduction
 
 ```bash

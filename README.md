@@ -86,6 +86,24 @@ The report has a `status` field — `checked`, or `not_applicable` (with a
 means no implemented rule reported a mismatch, not that the ABI is compatible;
 `not_checked` lists the areas that were never evaluated.
 
+## Duplicate contract sections (`validate`)
+
+`validate` counts `contractspecv0` and `contractenvmetav0` custom sections
+and reports duplicates as a `duplicate_sections` diagnostic — stable code
+`duplicate_contract_section`, with the occurrence count and a confirmation
+that the first section is used:
+
+```json
+"duplicate_sections": [{ "code": "duplicate_contract_section", "section": "contractspecv0", "occurrences": 2, "message": "Found 2 `contractspecv0` custom sections; the first section is used and the rest are ignored." }]
+```
+
+The first section always wins (a compatibility decision); only visibility is
+added — a second section the artifact author intended, or a broken toolchain
+merge, is no longer silent. Normal modules — one or no such section — carry
+no `duplicate_sections` field at all, in either output mode. Text output
+prints the same message as a `duplicate contract section:` line and in the
+summary.
+
 ## Environment interface version (`validate`)
 
 `validate` also decodes `contractenvmetav0`, the section carrying the contract's
