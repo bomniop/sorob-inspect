@@ -452,7 +452,13 @@ and `kind` fields plus optional structured detail objects, present only for
 the matching import kind:
 
 - `type_index` + `type_sig` — functions. `type_index` is the module's type
-  section index; `type_sig` is the rendered signature.
+  section index; `type_sig` is the rendered signature. Signatures are
+  rendered by the project's own stable ValType renderer, not by
+  wasmparser's `Debug` impl, so they do not change with a `wasmparser`
+  upgrade: numeric types render as `i32`, `i64`, `f32`, `f64`, `v128`,
+  nullable references as `funcref`, `externref`, `anyref` (and the other
+  short names), non-nullable references as `(ref func)`, and concrete
+  references as `(ref null 0)` / `(ref 0)`.
 - `memory` — memories. `min_pages` and, when declared, `max_pages`; `is64`
   and `shared` reflect the limits flags. `max_pages` is absent when no
   maximum is declared (never inferred, never `0`).
@@ -943,12 +949,15 @@ Field semantics:
   `analysis_finding_count` is only populated when the CLI `inspect` command
   attaches compatibility findings (the library-level `inspect` does not run them);
   the `ConsistencyReport` produced by a separate entry point is not summarized.
-- Several WASM values are reported via wasmparser's `Debug` impl and are opaque
-  strings that may change with upstream versions: global `value_type` (e.g.
-  `I32`, `I64`), table `element_type` (e.g. `funcref`), element-segment
-  `element_type` (e.g. `funcref`), and element-expression `heap_type` (e.g.
-  `Func`). Note the last two differ: `element_type` is a `RefType` Debug
-  string, while `heap_type` is a `HeapType` Debug string.
+- Function signatures (`type_sig`) are rendered by the project's own
+  stable ValType renderer (see above), not by wasmparser's `Debug` impl.
+  Several other WASM values are still reported via wasmparser's `Debug`
+  impl and are opaque strings that may change with upstream versions:
+  global `value_type` (e.g. `I32`, `I64`), table `element_type` (e.g.
+  `funcref`), element-segment `element_type` (e.g. `funcref`), and
+  element-expression `heap_type` (e.g. `Func`). Note the last two differ:
+  `element_type` is a `RefType` Debug string, while `heap_type` is a
+  `HeapType` Debug string.
 - No network access; purely local analysis.
 - Fixture provenance is documented in `tests/fixtures/README.md`. The committed
   UDT binaries were built from the original session's contract source, which is

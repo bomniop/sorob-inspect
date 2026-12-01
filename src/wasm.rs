@@ -3193,10 +3193,86 @@ fn collect_subtype_sigs(sub: &wasmparser::SubType, out: &mut Vec<String>) {
     }
 }
 
+/// Render a `wasmparser::ValType` as a stable, human-readable string.
+///
+/// This is the project's own renderer, not wasmparser's `Debug` impl:
+/// `Debug` output is an upstream artifact that may change with a
+/// `wasmparser` upgrade, while report output must stay byte-stable for a
+/// given module. Every variant known to the pinned `wasmparser` (0.121)
+/// has an explicit mapping below; a future `wasmparser` upgrade that adds
+/// a variant fails compilation here instead of silently changing output.
+/// Rendering never panics.
+fn render_val_type(t: &wasmparser::ValType) -> String {
+    match t {
+        wasmparser::ValType::I32 => "i32".to_string(),
+        wasmparser::ValType::I64 => "i64".to_string(),
+        wasmparser::ValType::F32 => "f32".to_string(),
+        wasmparser::ValType::F64 => "f64".to_string(),
+        wasmparser::ValType::V128 => "v128".to_string(),
+        wasmparser::ValType::Ref(rt) => render_ref_type(rt),
+    }
+}
+
+/// Render a `wasmparser::RefType` in WAT spelling.
+///
+/// Nullable abstract references use their short names (`funcref`,
+/// `externref`, `anyref`, `nullref`, `nullexternref`, `nullfuncref`,
+/// `eqref`, `structref`, `arrayref`, `i31ref`, `exnref`); non-nullable
+/// ones are written `(ref <heap>)`; concrete references name the module
+/// type index (`(ref null 0)` / `(ref 0)`). Rendering never panics: a
+/// concrete heap type whose index is somehow not a module index renders
+/// as `unknown` instead of the index.
+fn render_ref_type(rt: &wasmparser::RefType) -> String {
+    let heap_type = rt.heap_type();
+    let heap = render_heap_type(&heap_type);
+    if rt.is_nullable() {
+        match heap_type {
+            wasmparser::HeapType::Concrete(_) => format!("(ref null {heap})"),
+            wasmparser::HeapType::Func => "funcref".to_string(),
+            wasmparser::HeapType::Extern => "externref".to_string(),
+            wasmparser::HeapType::Any => "anyref".to_string(),
+            wasmparser::HeapType::None => "nullref".to_string(),
+            wasmparser::HeapType::NoExtern => "nullexternref".to_string(),
+            wasmparser::HeapType::NoFunc => "nullfuncref".to_string(),
+            wasmparser::HeapType::Eq => "eqref".to_string(),
+            wasmparser::HeapType::Struct => "structref".to_string(),
+            wasmparser::HeapType::Array => "arrayref".to_string(),
+            wasmparser::HeapType::I31 => "i31ref".to_string(),
+            wasmparser::HeapType::Exn => "exnref".to_string(),
+        }
+    } else {
+        format!("(ref {heap})")
+    }
+}
+
+/// Render a `wasmparser::HeapType` in WAT spelling (`func`, `extern`,
+/// `any`, `none`, `noextern`, `nofunc`, `eq`, `struct`, `array`, `i31`,
+/// `exn`). A concrete heap type renders as its module type index; if the
+/// index is not a module index (not expected from parsed modules), the
+/// documented fallback is `unknown`. Rendering never panics.
+fn render_heap_type(ht: &wasmparser::HeapType) -> String {
+    match ht {
+        wasmparser::HeapType::Concrete(idx) => idx
+            .as_module_index()
+            .map_or_else(|| "unknown".to_string(), |i| i.to_string()),
+        wasmparser::HeapType::Func => "func".to_string(),
+        wasmparser::HeapType::Extern => "extern".to_string(),
+        wasmparser::HeapType::Any => "any".to_string(),
+        wasmparser::HeapType::None => "none".to_string(),
+        wasmparser::HeapType::NoExtern => "noextern".to_string(),
+        wasmparser::HeapType::NoFunc => "nofunc".to_string(),
+        wasmparser::HeapType::Eq => "eq".to_string(),
+        wasmparser::HeapType::Struct => "struct".to_string(),
+        wasmparser::HeapType::Array => "array".to_string(),
+        wasmparser::HeapType::I31 => "i31".to_string(),
+        wasmparser::HeapType::Exn => "exn".to_string(),
+    }
+}
+
 fn format_func_sig(params: &[wasmparser::ValType], results: &[wasmparser::ValType]) -> String {
     let fmt_types = |ts: &[wasmparser::ValType]| -> String {
         ts.iter()
-            .map(|t| format!("{t:?}").to_lowercase())
+            .map(render_val_type)
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -3235,6 +3311,127 @@ mod tests {
     fn empty_module_validates() {
         let report = inspect(EMPTY_WASM, true).unwrap();
         assert_eq!(report.size_bytes, 8);
+    }
+
+    #[test]
+    fn render_val_type_covers_numeric_variants() {
+        assert_eq!(render_val_type(&wasmparser::ValType::I32), "i32");
+        assert_eq!(render_val_type(&wasmparser::ValType::I64), "i64");
+        assert_eq!(render_val_type(&wasmparser::ValType::F32), "f32");
+        assert_eq!(render_val_type(&wasmparser::ValType::F64), "f64");
+        assert_eq!(render_val_type(&wasmparser::ValType::V128), "v128");
+    }
+
+    #[test]
+    fn render_val_type_covers_nullable_ref_variants() {
+        use wasmparser::{RefType, ValType};
+        let cases = [
+            (RefType::FUNCREF, "funcref"),
+            (RefType::EXTERNREF, "externref"),
+            (RefType::ANYREF, "anyref"),
+            (RefType::NULLREF, "nullref"),
+            (RefType::NULLEXTERNREF, "nullexternref"),
+            (RefType::NULLFUNCREF, "nullfuncref"),
+            (RefType::EQREF, "eqref"),
+            (RefType::STRUCTREF, "structref"),
+            (RefType::ARRAYREF, "arrayref"),
+            (RefType::I31REF, "i31ref"),
+            (RefType::EXNREF, "exnref"),
+        ];
+        for (rt, expected) in cases {
+            assert_eq!(render_val_type(&ValType::Ref(rt)), expected);
+        }
+    }
+
+    #[test]
+    fn render_val_type_covers_nonnullable_ref_variants() {
+        use wasmparser::{RefType, ValType};
+        let cases = [
+            (RefType::FUNC, "(ref func)"),
+            (RefType::EXTERN, "(ref extern)"),
+            (RefType::ANY, "(ref any)"),
+            (RefType::NONE, "(ref none)"),
+            (RefType::NOEXTERN, "(ref noextern)"),
+            (RefType::NOFUNC, "(ref nofunc)"),
+            (RefType::EQ, "(ref eq)"),
+            (RefType::STRUCT, "(ref struct)"),
+            (RefType::ARRAY, "(ref array)"),
+            (RefType::I31, "(ref i31)"),
+            (RefType::EXN, "(ref exn)"),
+        ];
+        for (rt, expected) in cases {
+            assert_eq!(render_val_type(&ValType::Ref(rt)), expected);
+        }
+    }
+
+    #[test]
+    fn render_heap_type_covers_all_variants() {
+        use wasmparser::HeapType;
+        let cases = [
+            (HeapType::Func, "func"),
+            (HeapType::Extern, "extern"),
+            (HeapType::Any, "any"),
+            (HeapType::None, "none"),
+            (HeapType::NoExtern, "noextern"),
+            (HeapType::NoFunc, "nofunc"),
+            (HeapType::Eq, "eq"),
+            (HeapType::Struct, "struct"),
+            (HeapType::Array, "array"),
+            (HeapType::I31, "i31"),
+            (HeapType::Exn, "exn"),
+        ];
+        for (ht, expected) in cases {
+            assert_eq!(render_heap_type(&ht), expected);
+        }
+    }
+
+    #[test]
+    fn format_func_sig_uses_stable_rendering() {
+        use wasmparser::{RefType, ValType};
+        let sig = format_func_sig(
+            &[
+                ValType::I32,
+                ValType::Ref(RefType::FUNCREF),
+                ValType::Ref(RefType::EXTERNREF),
+            ],
+            &[ValType::I64],
+        );
+        assert_eq!(sig, "(i32, funcref, externref) -> (i64)");
+        let sig = format_func_sig(&[ValType::Ref(RefType::FUNC)], &[]);
+        assert_eq!(sig, "((ref func)) -> ()");
+    }
+
+    /// Build a module with one exported function whose type uses a concrete
+    /// reference, `(func (param i32 (ref null 0)) (result))`, plus one
+    /// using a non-nullable reference, `(func (param (ref func)) (result))`.
+    fn module_with_concrete_and_nonnull_ref_sigs() -> Vec<u8> {
+        let mut b = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        // Type section (id 1): 2 types.
+        b.extend_from_slice(&[
+            0x01, 0x0c, 0x02, // section id, size, count
+            0x60, 0x02, 0x7f, 0x63, 0x00, 0x00, // (i32 (ref null 0)) -> ()
+            0x60, 0x01, 0x64, 0x70, 0x00, // ((ref func)) -> ()
+        ]);
+        // Function section (id 3): 2 functions, type indices 0, 1.
+        b.extend_from_slice(&[0x03, 0x03, 0x02, 0x00, 0x01]);
+        // Export section (id 7): "f" -> func 0, "g" -> func 1.
+        b.extend_from_slice(&[
+            0x07, 0x09, 0x02, 0x01, b'f', 0x00, 0x00, 0x01, b'g', 0x00, 0x01,
+        ]);
+        // Code section (id 10): 2 empty bodies.
+        b.extend_from_slice(&[0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b]);
+        b
+    }
+
+    #[test]
+    fn concrete_and_nonnull_ref_sigs_render_stably() {
+        let report = inspect(&module_with_concrete_and_nonnull_ref_sigs(), false).unwrap();
+        let sigs: Vec<&str> = report
+            .exports
+            .iter()
+            .filter_map(|e| e.type_sig.as_deref())
+            .collect();
+        assert_eq!(sigs, ["(i32, (ref null 0)) -> ()", "((ref func)) -> ()"]);
     }
 
     /// Build a module with a memory section: one memory, min 2 pages, max 4.

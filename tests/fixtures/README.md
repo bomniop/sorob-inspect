@@ -103,6 +103,19 @@ binaries intentionally for test stability.
   section still wins — `validate` reports protocol 28, never 29
 - sha256: `c91449b109c332e5f3790a96fa32d44154eb976bc1d578a9b012a0815ea2adb9`
 
+## ref_types.wasm (94 bytes) — reference-type function signatures
+
+- Source: hand-built module, assembled byte by byte (no toolchain)
+- Generated with: `python3 tests/fixtures/generate_ref_type_fixture.py`
+- Purpose: prove function signatures with reference types render via the
+  project's stable ValType renderer, not wasmparser `Debug` output
+  (issue #5) — `take_refs` is `(funcref, externref) -> (i32)`,
+  `take_concrete` is `(i32, (ref null 0)) -> ()` (concrete reference to
+  type index 0), `take_nonnull` is `((ref func)) -> ()` (non-nullable
+  reference). Function bodies are valid (`take_refs` returns
+  `i32.const 0`).
+- sha256: `4c64c19874065d43e104a3e86070f7e9c753b27f1d8c1092dbeba63485fa4b9a`
+
 ## Reproduction
 
 ```bash

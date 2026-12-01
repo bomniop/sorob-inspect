@@ -701,6 +701,29 @@ fn test_import_table_details_json() {
 }
 
 #[test]
+fn test_ref_type_signatures_render_stably() {
+    // Issue #5: function signatures with reference types must render via
+    // the project's stable renderer, not wasmparser Debug output
+    // (previously `(ref(funcref), ref(externref)) -> (i32)`).
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ref_types.wasm");
+    let wasm = fs::read(&path).expect("ref_types fixture present");
+    let report = inspect(&wasm, false).expect("valid wasm");
+    let sigs: Vec<(&str, &str)> = report
+        .exports
+        .iter()
+        .map(|e| (e.name.as_str(), e.type_sig.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(
+        sigs,
+        [
+            ("take_refs", "(funcref, externref) -> (i32)"),
+            ("take_concrete", "(i32, (ref null 0)) -> ()"),
+            ("take_nonnull", "((ref func)) -> ()"),
+        ]
+    );
+}
+
+#[test]
 fn test_export_function_details_json() {
     // Module with one defined function (type 0: () -> ()) exported as "f".
     let wasm: Vec<u8> = vec![
