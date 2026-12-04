@@ -672,6 +672,15 @@ fn print_wasm_report(path: &Path, report: &WasmReport) {
         println!("  {} ({} bytes)", s.name, s.len_bytes);
     }
     println!("defined functions: {}", report.functions.len());
+    // Declared type signatures, printed only when the module declares a
+    // non-function (GC/module) type — function types already surface via
+    // the export/import listings above.
+    if !report.types.is_empty() {
+        println!("types: {}", report.types.len());
+        for (i, t) in report.types.iter().enumerate() {
+            println!("  [{i}] {t}");
+        }
+    }
     if let Some(s) = &report.structure {
         println!("--- module structure ---");
         if !s.memories.is_empty() {

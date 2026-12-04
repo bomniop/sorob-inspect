@@ -75,6 +75,7 @@ jobs:
           ./target/debug/sorob-inspect validate tests/fixtures/duplicate_spec.wasm --json
           ./target/debug/sorob-inspect validate tests/fixtures/duplicate_env_meta.wasm --json
           ./target/debug/sorob-inspect inspect tests/fixtures/ref_types.wasm --json
+          ./target/debug/sorob-inspect inspect tests/fixtures/gc_types.wasm --json
       - name: Verify fixture sizes are stable
         run: |
           test $(stat -c%s tests/fixtures/udt_contract_a.wasm) -eq 3914
@@ -87,3 +88,4 @@ jobs:
           test $(stat -c%s tests/fixtures/duplicate_spec.wasm) -eq 1415
           test $(stat -c%s tests/fixtures/duplicate_env_meta.wasm) -eq 665
           test $(stat -c%s tests/fixtures/ref_types.wasm) -eq 94
+          test $(stat -c%s tests/fixtures/gc_types.wasm) -eq 83

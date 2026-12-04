@@ -62,6 +62,7 @@ fn wasm_with_exports(names: &[&str]) -> WasmReport {
             analysis_finding_count: None,
         },
         functions: Vec::new(),
+        types: Vec::new(),
         structure: None,
         analysis: None,
         interface: None,

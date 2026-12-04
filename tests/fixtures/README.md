@@ -116,6 +116,22 @@ binaries intentionally for test stability.
   `i32.const 0`).
 - sha256: `4c64c19874065d43e104a3e86070f7e9c753b27f1d8c1092dbeba63485fa4b9a`
 
+## gc_types.wasm (83 bytes) — GC composite types
+
+- Source: hand-built module, assembled byte by byte (no toolchain)
+- Generated with: `python3 tests/fixtures/generate_gc_types_fixture.py`
+- Purpose: prove GC composite types render with full detail instead of the
+  `(array ...)` / `(struct ...)` placeholders (issue #3) — the report's
+  `types` list shows `(struct (field i32) (field (mut i64)))`,
+  `(struct (field i8) (field (mut i16)))` (packed storage types),
+  `(array i32)`, `(array (mut funcref))`, plus the two function types
+  `((ref null 0)) -> ()` and `((ref null 3)) -> ()` for the exported
+  `take_struct` / `take_array` functions. Function bodies are valid
+  (parameters unused, return nothing); the module passes full WASM
+  validation. Modules without GC types gain no `types` field at all
+  (verified by test — output is byte-identical).
+- sha256: `89a4c198cc05dc22c357cadc638d32a4e43de381f814808cd817f20d261f6f92`
+
 ## Reproduction
 
 ```bash

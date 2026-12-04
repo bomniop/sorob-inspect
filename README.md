@@ -696,6 +696,15 @@ Changing an event's `data_format` between any of these is reported as breaking
   no custom sections.
 - Defined-function bodies are reported in `code_body_metrics` when the module
   has any. Example:
+- The `inspect` JSON output includes a `types` array (when the module
+  declares at least one non-function type — array, struct, or module type)
+  listing every declared type signature in declaration order, so GC
+  composite types are visible with full detail, e.g. `(struct (field i32)
+  (field (mut i64)))` and `(array (mut funcref))`. The list is
+  index-aligned with the type section, so a concrete reference such as
+  `(ref null 0)` can be resolved against it. Modules declaring only
+  function types omit the field entirely (their signatures already surface
+  via `exports` / `functions`), so their output is unchanged.
 
 ```json
 "code_body_metrics": [

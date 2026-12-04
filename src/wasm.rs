@@ -25,6 +25,20 @@ pub struct WasmReport {
     pub custom_section_details: Vec<CustomSectionDetail>,
     /// Function signatures declared locally (index → params/results).
     pub functions: Vec<FunctionSig>,
+    /// Declared type signatures in declaration order (index → signature),
+    /// covering function, array, struct, and module types.
+    ///
+    /// Present only when the module declares at least one non-function type
+    /// (array, struct, or module type): function types already surface via
+    /// `exports`, `functions`, and `code_body_metrics`, so listing them
+    /// again for every module would be noise. When present, the list is
+    /// index-aligned with the module's type section, so a concrete
+    /// reference such as `(ref null 0)` can be resolved against it.
+    /// GC array/struct types render with full detail, e.g.
+    /// `(array (mut funcref))` and
+    /// `(struct (field i32) (field (mut i64)))`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
     /// Per-defined-function body metrics, in function-section declaration order.
     /// Empty when the module has no defined functions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2451,6 +2465,7 @@ pub fn inspect(bytes: &[u8], validate: bool) -> Result<WasmReport, InspectError>
         code_body_metrics: Vec::new(),
         reachability: None,
         functions: Vec::new(),
+        types: Vec::new(),
         structure: None,
         analysis: None,
         interface: None,
@@ -2476,6 +2491,10 @@ pub fn inspect(bytes: &[u8], validate: bool) -> Result<WasmReport, InspectError>
 
     // Collect all type signatures first so imports/exports can reference them.
     let mut types: Vec<String> = Vec::new();
+    // True when the module declares a non-function type (array, struct, or
+    // module type). Function types already surface via export/function
+    // signatures; only when this is true is the full type list reported.
+    let mut has_non_func_type = false;
     let mut func_type_idx: Vec<u32> = Vec::new();
 
     // Per-kind index spaces. WASM indices span imports first, then locally
@@ -2496,15 +2515,20 @@ pub fn inspect(bytes: &[u8], validate: bool) -> Result<WasmReport, InspectError>
             Payload::TypeSection(reader) => {
                 for group in reader {
                     let group = group.map_err(|e| InspectError::Malformed(e.to_string()))?;
-                    collect_type_sigs(&group, &mut types);
+                    has_non_func_type |= collect_type_sigs(&group, &mut types);
                 }
             }
             Payload::CoreTypeSection(reader) => {
                 for core_ty in reader {
                     let core_ty = core_ty.map_err(|e| InspectError::Malformed(e.to_string()))?;
                     match &core_ty {
-                        CoreType::Sub(sub) => collect_subtype_sigs(sub, &mut types),
-                        CoreType::Module(_) => types.push("(module type)".to_string()),
+                        CoreType::Sub(sub) => {
+                            has_non_func_type |= collect_subtype_sigs(sub, &mut types)
+                        }
+                        CoreType::Module(_) => {
+                            types.push("(module type)".to_string());
+                            has_non_func_type = true;
+                        }
                     }
                 }
             }
@@ -2924,6 +2948,13 @@ pub fn inspect(bytes: &[u8], validate: bool) -> Result<WasmReport, InspectError>
             .map_err(|e| InspectError::Malformed(format!("validation failed: {e}")))?;
     }
 
+    // Surface the declared type list only when the module declares a
+    // non-function type: function signatures already surface elsewhere,
+    // and modules without GC types must keep byte-identical output.
+    if has_non_func_type {
+        report.types = types.clone();
+    }
+
     // Interface summary is derived from the resolved import/export vectors, so
     // it is built last and never touches the raw bytes.
     report.interface = Some(build_interface_summary(&report));
@@ -3179,17 +3210,79 @@ pub fn analyze(bytes: &[u8]) -> Result<Analysis, InspectError> {
 }
 
 /// Flatten a `RecGroup` into per-type signature strings, appended to `out`.
-fn collect_type_sigs(group: &RecGroup, out: &mut Vec<String>) {
+/// Returns `true` when the group declares at least one non-function type
+/// (array, struct, or module type): those types never surface through
+/// function signatures, so the caller reports them separately.
+fn collect_type_sigs(group: &RecGroup, out: &mut Vec<String>) -> bool {
+    let mut has_non_func = false;
     for sub in group.types() {
-        collect_subtype_sigs(sub, out);
+        has_non_func |= collect_subtype_sigs(sub, out);
+    }
+    has_non_func
+}
+
+fn collect_subtype_sigs(sub: &wasmparser::SubType, out: &mut Vec<String>) -> bool {
+    match &sub.composite_type {
+        wasmparser::CompositeType::Func(ft) => {
+            out.push(format_func_sig(ft.params(), ft.results()));
+            false
+        }
+        wasmparser::CompositeType::Array(at) => {
+            out.push(render_array_type(at));
+            true
+        }
+        wasmparser::CompositeType::Struct(st) => {
+            out.push(render_struct_type(st));
+            true
+        }
     }
 }
 
-fn collect_subtype_sigs(sub: &wasmparser::SubType, out: &mut Vec<String>) {
-    match &sub.composite_type {
-        wasmparser::CompositeType::Func(ft) => out.push(format_func_sig(ft.params(), ft.results())),
-        wasmparser::CompositeType::Array(_) => out.push("(array ...)".to_string()),
-        wasmparser::CompositeType::Struct(_) => out.push("(struct ...)".to_string()),
+/// Render a GC `ArrayType` in WAT spelling: `(array <field>)`, where the
+/// field is the element storage type, wrapped in `(mut ...)` when mutable.
+/// Rendering never panics.
+fn render_array_type(at: &wasmparser::ArrayType) -> String {
+    format!("(array {})", render_field_type(&at.0))
+}
+
+/// Render a GC `StructType` in WAT spelling: `(struct (field <t0>)
+/// (field <t1>) ...)` with fields in declaration order, so output stays
+/// deterministic. An empty struct renders as `(struct)`.
+/// Rendering never panics.
+fn render_struct_type(st: &wasmparser::StructType) -> String {
+    if st.fields.is_empty() {
+        return "(struct)".to_string();
+    }
+    let fields = st
+        .fields
+        .iter()
+        .map(|f| format!("(field {})", render_field_type(f)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("(struct {fields})")
+}
+
+/// Render one array element / struct field type: the storage type, wrapped
+/// in `(mut ...)` when the field is mutable. Rendering never panics.
+fn render_field_type(ft: &wasmparser::FieldType) -> String {
+    let storage = render_storage_type(&ft.element_type);
+    if ft.mutable {
+        format!("(mut {storage})")
+    } else {
+        storage
+    }
+}
+
+/// Render a GC `StorageType`: packed `i8`/`i16`, or a value type via the
+/// project's stable ValType renderer (never wasmparser's `Debug` impl).
+/// Every variant known to the pinned `wasmparser` (0.121) has an explicit
+/// mapping; a future upgrade that adds a variant fails compilation here
+/// instead of silently changing output. Rendering never panics.
+fn render_storage_type(st: &wasmparser::StorageType) -> String {
+    match st {
+        wasmparser::StorageType::I8 => "i8".to_string(),
+        wasmparser::StorageType::I16 => "i16".to_string(),
+        wasmparser::StorageType::Val(t) => render_val_type(t),
     }
 }
 
@@ -3399,6 +3492,105 @@ mod tests {
         assert_eq!(sig, "(i32, funcref, externref) -> (i64)");
         let sig = format_func_sig(&[ValType::Ref(RefType::FUNC)], &[]);
         assert_eq!(sig, "((ref func)) -> ()");
+    }
+
+    #[test]
+    fn render_storage_type_covers_all_variants() {
+        use wasmparser::{RefType, StorageType, ValType};
+        assert_eq!(render_storage_type(&StorageType::I8), "i8");
+        assert_eq!(render_storage_type(&StorageType::I16), "i16");
+        assert_eq!(render_storage_type(&StorageType::Val(ValType::I32)), "i32");
+        assert_eq!(
+            render_storage_type(&StorageType::Val(ValType::Ref(RefType::FUNCREF))),
+            "funcref"
+        );
+    }
+
+    #[test]
+    fn collect_subtype_sigs_renders_gc_type_detail() {
+        use wasmparser::{
+            ArrayType, CompositeType, FieldType, StorageType, StructType, SubType, ValType,
+        };
+        let mut out = Vec::new();
+        let sub = |ct| SubType {
+            is_final: true,
+            supertype_idx: None,
+            composite_type: ct,
+        };
+        // Struct: fields in declaration order, mutability shown.
+        assert!(collect_subtype_sigs(
+            &sub(CompositeType::Struct(StructType {
+                fields: vec![
+                    FieldType {
+                        element_type: StorageType::Val(ValType::I32),
+                        mutable: false,
+                    },
+                    FieldType {
+                        element_type: StorageType::Val(ValType::I64),
+                        mutable: true,
+                    },
+                ]
+                .into_boxed_slice(),
+            })),
+            &mut out,
+        ));
+        assert_eq!(
+            out.last().unwrap(),
+            "(struct (field i32) (field (mut i64)))"
+        );
+        // Struct: packed storage types.
+        assert!(collect_subtype_sigs(
+            &sub(CompositeType::Struct(StructType {
+                fields: vec![
+                    FieldType {
+                        element_type: StorageType::I8,
+                        mutable: false,
+                    },
+                    FieldType {
+                        element_type: StorageType::I16,
+                        mutable: true,
+                    },
+                ]
+                .into_boxed_slice(),
+            })),
+            &mut out,
+        ));
+        assert_eq!(out.last().unwrap(), "(struct (field i8) (field (mut i16)))");
+        // Empty struct.
+        assert!(collect_subtype_sigs(
+            &sub(CompositeType::Struct(StructType {
+                fields: Box::new([]),
+            })),
+            &mut out,
+        ));
+        assert_eq!(out.last().unwrap(), "(struct)");
+        // Array: element type, mutable and immutable.
+        assert!(collect_subtype_sigs(
+            &sub(CompositeType::Array(ArrayType(FieldType {
+                element_type: StorageType::Val(ValType::I32),
+                mutable: false,
+            }))),
+            &mut out,
+        ));
+        assert_eq!(out.last().unwrap(), "(array i32)");
+        assert!(collect_subtype_sigs(
+            &sub(CompositeType::Array(ArrayType(FieldType {
+                element_type: StorageType::Val(ValType::Ref(wasmparser::RefType::FUNCREF,)),
+                mutable: true,
+            }))),
+            &mut out,
+        ));
+        assert_eq!(out.last().unwrap(), "(array (mut funcref))");
+        // Function types still render as before and report non-func = false.
+        let mut func_out = Vec::new();
+        assert!(!collect_subtype_sigs(
+            &sub(CompositeType::Func(wasmparser::FuncType::new(
+                [ValType::I32],
+                [ValType::I64]
+            ))),
+            &mut func_out,
+        ));
+        assert_eq!(func_out, ["(i32) -> (i64)"]);
     }
 
     /// Build a module with one exported function whose type uses a concrete

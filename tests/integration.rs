@@ -724,6 +724,56 @@ fn test_ref_type_signatures_render_stably() {
 }
 
 #[test]
+fn test_gc_types_render_with_detail() {
+    // Issue #3: GC composite types must render their element/field detail
+    // instead of the `(array ...)` / `(struct ...)` placeholders, and the
+    // declared type list must surface in the report so the detail is
+    // visible in text and --json output.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gc_types.wasm");
+    let wasm = fs::read(&path).expect("gc_types fixture present");
+    // The fixture is real, valid WASM: full validation must pass.
+    inspect(&wasm, true).expect("gc_types fixture validates");
+    let report = inspect(&wasm, false).expect("valid wasm");
+    assert_eq!(
+        report.types,
+        [
+            "(struct (field i32) (field (mut i64)))",
+            "(struct (field i8) (field (mut i16)))",
+            "(array i32)",
+            "(array (mut funcref))",
+            "((ref null 0)) -> ()",
+            "((ref null 3)) -> ()",
+        ]
+    );
+    // Existing function-signature rendering is unchanged: exported
+    // functions still resolve to their func signatures.
+    let sigs: Vec<(&str, &str)> = report
+        .exports
+        .iter()
+        .map(|e| (e.name.as_str(), e.type_sig.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(
+        sigs,
+        [
+            ("take_struct", "((ref null 0)) -> ()"),
+            ("take_array", "((ref null 3)) -> ()"),
+        ]
+    );
+}
+
+#[test]
+fn test_modules_without_gc_types_have_no_type_list() {
+    // Issue #3, no-op criterion: a module declaring only function types
+    // keeps byte-identical output — no `types` list appears.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ref_types.wasm");
+    let wasm = fs::read(&path).expect("ref_types fixture present");
+    let report = inspect(&wasm, false).expect("valid wasm");
+    assert!(report.types.is_empty());
+    let json = serde_json::to_value(&report).expect("report serializes");
+    assert!(json.get("types").is_none());
+}
+
+#[test]
 fn test_export_function_details_json() {
     // Module with one defined function (type 0: () -> ()) exported as "f".
     let wasm: Vec<u8> = vec![
