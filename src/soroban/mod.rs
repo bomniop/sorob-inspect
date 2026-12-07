@@ -14,7 +14,9 @@ pub mod structural;
 use crate::wasm::{inspect, InspectError, WasmReport};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
-use stellar_xdr::{Limited, Limits, ReadXdr, ScEnvMetaEntry, ScSpecEntry, ScSpecTypeDef};
+use stellar_xdr::{
+    Limited, Limits, ReadXdr, ScEnvMetaEntry, ScMetaEntry, ScSpecEntry, ScSpecTypeDef,
+};
 
 /// Maximum size of a `contractspecv0` payload we will attempt to decode.
 const MAX_SPEC_LEN: usize = 0x1000000; // 16 MiB, matches soroban-spec Limits.len
@@ -609,6 +611,132 @@ pub fn decode_env_meta_raw(raw: &[u8]) -> EnvMetaReport {
     }
 }
 
+/// One decoded `contractmetav0` entry: a key/value pair.
+///
+/// The section is a stream of `ScMetaEntry` unions; every entry the SDK
+/// toolchain emits is an `ScMetaV0` with a plain string key and value
+/// (`stellar-xdr 28.0.1`, `ScMetaEntry` / `ScMetaV0`). Entries are reported
+/// in section order; duplicate keys are kept as-is (structural reporting
+/// only — the tool never judges what a key means).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContractMetaEntry {
+    /// Metadata key, e.g. `rsver` (rustc version) or `rssdkver` (SDK version).
+    pub key: String,
+    /// Metadata value, e.g. `1.99.0` or `28.0.0#<git revision>`.
+    pub val: String,
+}
+
+/// Decoded contract metadata (`contractmetav0`).
+///
+/// Encoding, verified against the pinned `stellar-xdr 28.0.1` types and a
+/// real SDK-built artifact (`tests/fixtures/test_soroban.wasm`, built with
+/// stellar-cli 28.1.0 / soroban-sdk 28.0.0): the section is a stream of
+/// `ScMetaEntry` values, each `int32 discriminant 0`
+/// (`ScMetaKind::ScMetaV0`) followed by two XDR strings (`key`, `val`). The
+/// Soroban SDK emits one entry per `contractmeta!` invocation
+/// (`soroban-sdk src/lib.rs`): `rsver` (rustc version) and `rssdkver` (SDK
+/// version + `#` + git revision) for every contract, plus any
+/// developer-supplied keys; `stellar contract build` appends a second
+/// section with `cliver`. The official docs (developers.stellar.org,
+/// "Build Your Own Contract SDK") confirm the section holds a serialized
+/// `SCMetaEntry` stream and is not used by the network itself.
+///
+/// Key and value bytes are converted with lossy UTF-8 decoding: XDR strings
+/// are arbitrary bytes, and a single non-UTF-8 byte must not fail the whole
+/// decode — it surfaces as U+FFFD instead. Decoding therefore only fails
+/// (`undecodable`) on malformed XDR framing, never on content.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContractMetaReport {
+    /// `decoded` when every entry read cleanly, `undecodable` when the
+    /// section existed but its XDR framing could not be read, or
+    /// `not_applicable` when the module has no `contractmetav0` section at
+    /// all (set by the caller — `decode_meta_from_wasm` returns `Ok(None)`
+    /// for absence, mirroring `decode_env_meta_from_wasm`).
+    pub status: String,
+    /// Decoded entries in section order. Empty unless `status` is `decoded`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<ContractMetaEntry>,
+    /// Why decoding failed. Present only when `status` is `undecodable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Why the section does not apply. Present only when `status` is
+    /// `not_applicable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Extract the `contractmetav0` custom-section payload, if present.
+///
+/// Returns `Ok(None)` when the section is absent. First-wins when several
+/// sections exist — the SDK emits one section and `stellar contract build`
+/// appends a second (`cliver`), so duplicates are normal here and are NOT a
+/// diagnostic (unlike `contractspecv0` / `contractenvmetav0`, issue #4).
+fn extract_meta_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>, SorobanError> {
+    let (first, _) = find_named_custom_section(bytes, "contractmetav0")?;
+    Ok(first)
+}
+
+/// Decode contract metadata from a module.
+///
+/// Returns `Ok(None)` when the module has no `contractmetav0` section. When
+/// the section exists, every `ScMetaEntry` must decode; a single malformed
+/// entry makes the whole section `undecodable` rather than reporting partial
+/// data, so the report never presents a half-decoded picture.
+pub fn decode_meta_from_wasm(bytes: &[u8]) -> Result<Option<ContractMetaReport>, SorobanError> {
+    let Some(raw) = extract_meta_bytes(bytes)? else {
+        return Ok(None);
+    };
+    Ok(Some(decode_meta_raw(&raw)))
+}
+
+/// Decode raw `contractmetav0` bytes into a [`ContractMetaReport`].
+pub fn decode_meta_raw(raw: &[u8]) -> ContractMetaReport {
+    let mut limited = Limited::new(
+        Cursor::new(raw),
+        Limits {
+            depth: MAX_SPEC_DEPTH,
+            len: raw.len(),
+        },
+    );
+    let mut reader = ScMetaEntry::read_xdr_iter(&mut limited);
+    let mut entries = Vec::new();
+    loop {
+        match reader.next() {
+            // `ScMetaEntry` has exactly one variant, so a successfully decoded
+            // entry is always an `ScMetaV0` key/value pair. A wrong
+            // discriminant fails decoding and surfaces through the
+            // `Some(Err(_))` arm below.
+            Some(Ok(ScMetaEntry::ScMetaV0(v))) => entries.push(ContractMetaEntry {
+                key: v.key.to_utf8_string_lossy(),
+                val: v.val.to_utf8_string_lossy(),
+            }),
+            Some(Err(e)) => {
+                return ContractMetaReport {
+                    status: "undecodable".to_string(),
+                    entries: Vec::new(),
+                    error: Some(format!("contractmetav0 decode failed: {e}")),
+                    reason: None,
+                };
+            }
+            None => break,
+        }
+    }
+    if entries.is_empty() {
+        return ContractMetaReport {
+            status: "undecodable".to_string(),
+            entries: Vec::new(),
+            error: Some("contractmetav0 is empty".to_string()),
+            reason: None,
+        };
+    }
+    ContractMetaReport {
+        status: "decoded".to_string(),
+        entries,
+        error: None,
+        reason: None,
+    }
+}
+
 /// Extract the `contractspecv0` custom-section payload.
 ///
 /// The first section wins when duplicates exist; see
@@ -1056,6 +1184,187 @@ mod tests {
             report.summary.contains("protocol 21"),
             "summary must mention the decoded version: {}",
             report.summary
+        );
+    }
+
+    // --- contractmetav0 (contract metadata) tests (issue #1, slice 1) ---
+
+    /// Build a `contractmetav0` payload from key/value pairs: per entry,
+    /// `int32 discriminant 0` + XDR string key + XDR string val, matching
+    /// the `ScMetaEntry::ScMetaV0` framing verified against stellar-xdr
+    /// 28.0.1 and the real fixture below.
+    fn meta_payload(entries: &[(&str, &str)]) -> Vec<u8> {
+        fn push_xdr_string(out: &mut Vec<u8>, s: &str) {
+            out.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            out.extend_from_slice(s.as_bytes());
+            let pad = (4 - s.len() % 4) % 4;
+            out.resize(out.len() + pad, 0);
+        }
+        let mut v = Vec::new();
+        for (key, val) in entries {
+            v.extend_from_slice(&0i32.to_be_bytes());
+            push_xdr_string(&mut v, key);
+            push_xdr_string(&mut v, val);
+        }
+        v
+    }
+
+    #[test]
+    fn meta_decodes_single_entry() {
+        let m = decode_meta_raw(&meta_payload(&[("rsver", "1.99.0")]));
+        assert_eq!(m.status, "decoded");
+        assert_eq!(
+            m.entries,
+            vec![ContractMetaEntry {
+                key: "rsver".to_string(),
+                val: "1.99.0".to_string(),
+            }]
+        );
+        assert!(m.error.is_none());
+    }
+
+    #[test]
+    fn meta_decodes_multiple_entries_in_order() {
+        // Section order is the report order; duplicate keys are kept as-is.
+        let m = decode_meta_raw(&meta_payload(&[
+            ("rsver", "1.99.0"),
+            (
+                "rssdkver",
+                "28.0.0#48d506712f964094d14176e2f0b02afcd1054567",
+            ),
+            ("custom", "hello"),
+            ("custom", "again"),
+        ]));
+        assert_eq!(m.status, "decoded");
+        assert_eq!(m.entries.len(), 4);
+        assert_eq!(m.entries[0].key, "rsver");
+        assert_eq!(m.entries[1].key, "rssdkver");
+        assert_eq!(
+            m.entries[1].val,
+            "28.0.0#48d506712f964094d14176e2f0b02afcd1054567"
+        );
+        assert_eq!(m.entries[2].val, "hello");
+        assert_eq!(m.entries[3].val, "again");
+    }
+
+    #[test]
+    fn meta_empty_section_is_undecodable_not_panic() {
+        let m = decode_meta_raw(&[]);
+        assert_eq!(m.status, "undecodable");
+        assert!(m.entries.is_empty());
+        assert!(m.error.is_some());
+    }
+
+    #[test]
+    fn meta_truncated_section_is_undecodable_not_panic() {
+        // Valid first entry, second entry cut mid-value.
+        let mut payload = meta_payload(&[("rsver", "1.99.0")]);
+        payload.extend_from_slice(&0i32.to_be_bytes());
+        payload.extend_from_slice(&3u32.to_be_bytes());
+        payload.extend_from_slice(b"key");
+        let m = decode_meta_raw(&payload);
+        assert_eq!(m.status, "undecodable");
+        assert!(m.entries.is_empty(), "no partial data is reported");
+        assert!(m.error.is_some());
+    }
+
+    #[test]
+    fn meta_wrong_discriminant_is_undecodable_not_panic() {
+        // A discriminant other than 0 is not an ScMetaV0 entry.
+        let mut payload = vec![0x00, 0x00, 0x00, 0x01];
+        payload.extend_from_slice(&1u32.to_be_bytes());
+        payload.extend_from_slice(b"k");
+        payload.extend_from_slice(&[0, 0, 0]);
+        payload.extend_from_slice(&1u32.to_be_bytes());
+        payload.extend_from_slice(b"v");
+        payload.extend_from_slice(&[0, 0, 0]);
+        let m = decode_meta_raw(&payload);
+        assert_eq!(m.status, "undecodable");
+        assert!(m.error.is_some());
+    }
+
+    #[test]
+    fn meta_trailing_garbage_is_undecodable_not_panic() {
+        // One valid entry followed by two stray bytes: the stream must end
+        // cleanly after the last entry.
+        let mut payload = meta_payload(&[("rsver", "1.99.0")]);
+        payload.extend_from_slice(&[0x00, 0x00]);
+        let m = decode_meta_raw(&payload);
+        assert_eq!(m.status, "undecodable");
+        assert!(m.entries.is_empty(), "no partial data is reported");
+    }
+
+    #[test]
+    fn meta_non_utf8_bytes_are_lossy_not_panic() {
+        // XDR strings are arbitrary bytes; a non-UTF-8 byte must not fail
+        // the decode — it surfaces as U+FFFD.
+        let mut payload = vec![0x00, 0x00, 0x00, 0x00];
+        payload.extend_from_slice(&1u32.to_be_bytes());
+        payload.extend_from_slice(&[0xff]);
+        payload.extend_from_slice(&[0, 0, 0]);
+        payload.extend_from_slice(&1u32.to_be_bytes());
+        payload.extend_from_slice(b"v");
+        payload.extend_from_slice(&[0, 0, 0]);
+        let m = decode_meta_raw(&payload);
+        assert_eq!(m.status, "decoded");
+        assert_eq!(m.entries.len(), 1);
+        assert_eq!(m.entries[0].key, "\u{fffd}");
+        assert_eq!(m.entries[0].val, "v");
+    }
+
+    #[test]
+    fn meta_from_wasm_absent_section_is_none() {
+        // Generic module without the section: absent, not an error.
+        let m = decode_meta_from_wasm(EMPTY_WASM).expect("no error when section absent");
+        assert!(m.is_none());
+    }
+
+    #[test]
+    fn meta_from_wasm_decodes_present_section() {
+        // A module whose only custom section is contractmetav0.
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(
+            wasm,
+            b"contractmetav0",
+            &meta_payload(&[("rsver", "1.99.0")]),
+        );
+        let m = decode_meta_from_wasm(&wasm).expect("decodes");
+        let m = m.expect("section present");
+        assert_eq!(m.status, "decoded");
+        assert_eq!(m.entries.len(), 1);
+        assert_eq!(m.entries[0].key, "rsver");
+    }
+
+    #[test]
+    fn meta_decodes_real_sdk_artifact() {
+        // Ground truth: test_soroban.wasm was built with stellar-cli 28.1.0
+        // / soroban-sdk 28.0.0 and carries two contractmetav0 sections —
+        // the SDK's (rsver, rssdkver, rssdk_spec_shaking) and stellar-cli's
+        // (cliver). First-wins: only the SDK section is decoded.
+        let wasm = include_bytes!("../../tests/fixtures/test_soroban.wasm");
+        let m = decode_meta_from_wasm(wasm).expect("decodes");
+        let m = m.expect("section present");
+        assert_eq!(m.status, "decoded");
+        assert_eq!(
+            m.entries,
+            vec![
+                ContractMetaEntry {
+                    key: "rsver".to_string(),
+                    val: "1.99.0".to_string(),
+                },
+                ContractMetaEntry {
+                    key: "rssdkver".to_string(),
+                    val: "28.0.0#48d506712f964094d14176e2f0b02afcd1054567".to_string(),
+                },
+                ContractMetaEntry {
+                    key: "rssdk_spec_shaking".to_string(),
+                    val: "2".to_string(),
+                },
+            ]
+        );
+        assert!(
+            !m.entries.iter().any(|e| e.key == "cliver"),
+            "second section (cliver) must not leak into the first-wins decode"
         );
     }
 
