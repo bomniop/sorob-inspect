@@ -10,6 +10,12 @@ Real Soroban contract WASM artifacts used by the integration tests.
 - Contents: 1 exported function (`hello(to: String) -> Vec<String>`), imports `b::i`, `v::g`
   (env host functions), custom sections `contractenvmetav0`, `contractmetav0` ×2,
   `contractspecv0`
+- Contract metadata (issue #1): this is the with-meta fixture — no new binary
+  was needed. Its first `contractmetav0` section decodes to `rsver=1.99.0`,
+  `rssdkver=28.0.0#48d506712f964094d14176e2f0b02afcd1054567`,
+  `rssdk_spec_shaking=2`; the second section (appended by `stellar contract
+  build`) carries `cliver=28.1.0#c0f4d0da…`. First-wins: only the SDK section
+  is reported, and the two sections are NOT a duplicate-section diagnostic.
 
 ## soroban_diff_b.wasm (749 bytes)
 

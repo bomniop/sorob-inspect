@@ -311,6 +311,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("generic wasm validation: PASS");
                 println!("soroban spec section: {}", report.has_contract_spec);
                 println!("soroban env meta section: {}", report.has_contract_env_meta);
+                println!(
+                    "soroban contract meta section: {}",
+                    report.has_contract_meta
+                );
                 if let Some(spec) = &report.spec {
                     println!("spec functions: {}", spec.functions.len());
                     println!("spec types: {}", spec.types.len());
@@ -356,6 +360,29 @@ fn run(cli: Cli) -> Result<(), String> {
                         "env interface version assessment: NOT ASSESSED — \
                          module has no contractenvmetav0 section"
                     );
+                }
+                // Contract metadata (issue #1): always reported — decoded
+                // entries, undecodable with an error, or not_applicable
+                // with a reason when the module carries no section.
+                match report.meta.status.as_str() {
+                    "decoded" => {
+                        println!("contract metadata:");
+                        for e in &report.meta.entries {
+                            println!("  {} = {}", e.key, e.val);
+                        }
+                    }
+                    "undecodable" => {
+                        println!(
+                            "contract metadata: undecodable ({})",
+                            report.meta.error.clone().unwrap_or_default()
+                        );
+                    }
+                    _ => {
+                        println!(
+                            "contract metadata: not_applicable ({})",
+                            report.meta.reason.clone().unwrap_or_default()
+                        );
+                    }
                 }
                 if let Some(c) = &report.consistency {
                     println!("--- spec/export consistency ---");

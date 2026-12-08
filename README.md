@@ -5,7 +5,7 @@ Inspect, validate, and diff Soroban WASM artifacts from the command line.
 ## What this tool does today
 
 - `inspect` — parse a `.wasm` file and report imports (with structured function/memory/table/global details), exports, custom sections, defined function signatures, a module-structure summary (memory limits, table bounds, global types, data/element segment counts, start function), a per-function code-body metrics block (body size, locals, operator count, instruction inventory, control nesting), the static direct-call graph, defined-function reachability, and a consolidated summary rollup of those counts.
-- `validate` — run generic WASM validation, detect Soroban contract markers (`contractspecv0`, `contractenvmetav0`), decode the contract spec into structured data (functions, params, return types, UDTs, events), and decode the contract's declared **environment interface version** from `contractenvmetav0`, all via `stellar-xdr`.
+- `validate` — run generic WASM validation, detect Soroban contract markers (`contractspecv0`, `contractenvmetav0`, `contractmetav0`), decode the contract spec into structured data (functions, params, return types, UDTs, events), decode the contract's declared **environment interface version** from `contractenvmetav0`, and decode the **contract metadata** (SDK toolchain version strings) from `contractmetav0`, all via `stellar-xdr`.
 - `diff` — structural diff (imports/exports/custom sections) plus spec-level compatibility diff when both sides decode successfully.
 
 Stable JSON output is available for every command via `--json`.
@@ -235,6 +235,33 @@ The assessment is only as reliable as the operator-supplied protocol values:
 this is an offline check of the decoded version against declared numbers, not a
 probe of the running network.
 
+## Contract metadata (`validate`)
+
+`validate` also decodes `contractmetav0`, the section carrying the SDK
+toolchain version strings of the artifact builder (e.g. `rsver`, the rustc
+version, and `rssdkver`, the soroban-sdk version plus its git revision), and
+reports it as `meta`:
+
+```json
+"meta": { "status": "decoded", "entries": [{ "key": "rsver", "val": "1.99.0" }, { "key": "rssdkver", "val": "28.0.0#48d50671…" }] }
+```
+
+- `status` is `decoded` when every entry read cleanly, `undecodable` when the
+  section exists but its XDR framing could not be read (with an `error`
+  explaining why), or `not_applicable` when the module has no `contractmetav0`
+  section at all (with a `reason`).
+- `entries` is present only when `status` is `decoded`, in section order;
+  duplicate keys are kept as-is. The field is **always present** in the
+  report, unlike `env_meta`, so a missing section is distinguishable from a
+  broken one.
+- Text output lists the entries as `key = value` lines, and the summary names
+  them (`Contract metadata: rsver=1.99.0, rssdkver=28.0.0#…`).
+- Two `contractmetav0` sections are normal — the SDK emits one and
+  `stellar contract build` appends a second (`cliver`) — so they are **not**
+  reported by the duplicate-section diagnostic; the first section wins.
+
+This is structural reporting only: the tool reports which SDK version built
+the artifact, never whether that version is "too old" or "vulnerable".
 
 ## Compatibility diff rules
 
@@ -929,7 +956,7 @@ Field semantics:
 ## Limitations
 
 - Very large WASM files are fully loaded into memory during inspection (no streaming).
-- Only `contractspecv0` is decoded; other Soroban custom sections (e.g. `contractmetav0`) are listed but not parsed.
+- `contractspecv0`, `contractenvmetav0`, and `contractmetav0` are decoded; other Soroban custom sections are listed but not parsed.
 - Custom-section classification is name-based only; payloads are never
   inspected, so a section named `name` is not guaranteed to be a valid name
   section.

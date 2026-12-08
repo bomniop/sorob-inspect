@@ -65,6 +65,13 @@ pub struct SorobanReport {
     /// declared interface version. Present only when that section exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env_meta: Option<EnvMetaReport>,
+    /// `true` if a `contractmetav0` custom section was found.
+    pub has_contract_meta: bool,
+    /// Decoded contract metadata (`contractmetav0`): the SDK toolchain
+    /// version strings of the artifact builder. Always present — absence is
+    /// reported as `not_applicable` with a reason (issue #1), never as an
+    /// error, so consumers can distinguish "no metadata" from "undecodable".
+    pub meta: ContractMetaReport,
     /// Duplicate `contractspecv0` / `contractenvmetav0` sections, if any.
     /// Empty — and omitted from JSON — for normal modules. Present only when
     /// a section name occurs more than once; the first section is used.
@@ -405,6 +412,10 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
         .custom_sections
         .iter()
         .any(|s| s.name == "contractenvmetav0");
+    let has_contract_meta = wasm
+        .custom_sections
+        .iter()
+        .any(|s| s.name == "contractmetav0");
 
     let spec = if has_contract_spec {
         Some(decode_spec_from_wasm(bytes)?)
@@ -426,6 +437,21 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
     // Environment metadata: the Soroban host requires this section and reads the
     // contract's declared interface version from its first entry.
     let env_meta = decode_env_meta_from_wasm(bytes)?;
+
+    // Contract metadata: the SDK toolchain version strings. Absence is
+    // reported as `not_applicable` with a reason (issue #1), never as an
+    // error — many valid modules carry no metadata section. Duplicate
+    // sections are normal here (the SDK emits one, `stellar contract build`
+    // appends a second) and are NOT a duplicate diagnostic; first-wins.
+    let meta = match decode_meta_from_wasm(bytes)? {
+        Some(m) => m,
+        None => ContractMetaReport {
+            status: "not_applicable".to_string(),
+            entries: Vec::new(),
+            error: None,
+            reason: Some("module has no contractmetav0 section".to_string()),
+        },
+    };
 
     // Duplicate sections: first-wins is unchanged, but a second section is an
     // anomaly worth surfacing instead of silently ignoring (issue #4).
@@ -462,6 +488,21 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
         }
     }
 
+    match meta.status.as_str() {
+        "decoded" => {
+            let pairs: Vec<String> = meta
+                .entries
+                .iter()
+                .map(|e| format!("{}={}", e.key, e.val))
+                .collect();
+            summary.push_str(&format!(" Contract metadata: {}.", pairs.join(", ")));
+        }
+        "undecodable" => {
+            summary.push_str(" Contract metadata section present but not decodable.");
+        }
+        _ => {}
+    }
+
     for d in &duplicate_sections {
         summary.push_str(&format!(" {}", d.message));
     }
@@ -473,6 +514,8 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
         spec,
         consistency,
         env_meta,
+        has_contract_meta,
+        meta,
         duplicate_sections,
         summary,
     })
@@ -1366,6 +1409,69 @@ mod tests {
             !m.entries.iter().any(|e| e.key == "cliver"),
             "second section (cliver) must not leak into the first-wins decode"
         );
+    }
+
+    // --- contractmetav0 surfacing in SorobanReport (issue #1, slice 2) ---
+
+    #[test]
+    fn meta_is_reported_on_inspect_soroban() {
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(
+            wasm,
+            b"contractmetav0",
+            &meta_payload(&[("rsver", "1.99.0"), ("rssdkver", "28.0.0#abc")]),
+        );
+        let report = inspect_soroban(&wasm, false).expect("parses");
+        assert!(report.has_contract_meta);
+        assert_eq!(report.meta.status, "decoded");
+        assert_eq!(report.meta.entries.len(), 2);
+        assert_eq!(report.meta.entries[0].key, "rsver");
+        assert_eq!(report.meta.entries[1].val, "28.0.0#abc");
+        assert!(report.meta.reason.is_none());
+        assert!(
+            report.summary.contains("Contract metadata: rsver=1.99.0"),
+            "summary names the decoded metadata: {}",
+            report.summary
+        );
+    }
+
+    #[test]
+    fn meta_absent_is_not_applicable_with_reason() {
+        // Generic module without the section: not_applicable with a reason,
+        // not an error and not a zero/empty decode.
+        let report = inspect_soroban(EMPTY_WASM, false).expect("parses");
+        assert!(!report.has_contract_meta);
+        assert_eq!(report.meta.status, "not_applicable");
+        assert!(report.meta.entries.is_empty());
+        assert_eq!(
+            report.meta.reason.as_deref(),
+            Some("module has no contractmetav0 section")
+        );
+        assert!(report.meta.error.is_none());
+    }
+
+    #[test]
+    fn duplicate_contract_meta_sections_are_normal_not_a_diagnostic() {
+        // Two contractmetav0 sections are normal (SDK + stellar-cli append
+        // their own) and must NOT be reported by the issue-#4 duplicate
+        // diagnostic; first-wins still applies.
+        let mut wasm = EMPTY_WASM.to_vec();
+        wasm = append_custom_section(
+            wasm,
+            b"contractmetav0",
+            &meta_payload(&[("rsver", "1.99.0")]),
+        );
+        wasm = append_custom_section(
+            wasm,
+            b"contractmetav0",
+            &meta_payload(&[("cliver", "28.1.0#def")]),
+        );
+        let report = inspect_soroban(&wasm, false).expect("parses");
+        assert!(report.has_contract_meta);
+        assert!(report.duplicate_sections.is_empty());
+        assert_eq!(report.meta.status, "decoded");
+        assert_eq!(report.meta.entries.len(), 1);
+        assert_eq!(report.meta.entries[0].key, "rsver");
     }
 
     // --- duplicate contractspecv0 / contractenvmetav0 sections (issue #4) ---
