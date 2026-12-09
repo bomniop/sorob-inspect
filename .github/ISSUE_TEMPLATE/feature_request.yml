@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest a new capability or an improvement to existing output
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. sorob-inspect reports structural facts
+        about Soroban WASM artifacts; proposals that keep output
+        deterministic and JSON changes additive are easiest to land.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that the tool does not support today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: >
+        What should the tool print or report? If it changes text or JSON
+        output, sketch the new output and note how existing consumers are
+        affected (JSON changes should be additive only).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today, or other designs you considered.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How would we know this is done? List concrete, checkable outcomes.
