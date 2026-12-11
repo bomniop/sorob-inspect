@@ -14,8 +14,8 @@ Real Soroban contract WASM artifacts used by the integration tests.
   was needed. Its first `contractmetav0` section decodes to `rsver=1.99.0`,
   `rssdkver=28.0.0#48d506712f964094d14176e2f0b02afcd1054567`,
   `rssdk_spec_shaking=2`; the second section (appended by `stellar contract
-  build`) carries `cliver=28.1.0#c0f4d0da…`. First-wins: only the SDK section
-  is reported, and the two sections are NOT a duplicate-section diagnostic.
+  build`) carries `cliver=28.1.0#c0f4d0da…`. Both sections are reported in
+  order, and they are NOT a duplicate-section diagnostic.
 
 ## soroban_diff_b.wasm (749 bytes)
 
@@ -255,9 +255,7 @@ Provenance of the committed A/B binaries:
 - Metadata observed with stellar-cli: `rsver=1.100.0`,
   `rssdkver=30.0.0#414dd7dd95e6798db7d23899f94187017e41077d`,
   `cliver=30.0.1#f2a7b74175c34585f3b30a1abf42a2d41cbcc390`.
-  Metadata reporting is still first-wins, so SorobInspect reports only the
-  SDK section (`rsver`, `rssdkver`); the CLI metadata (`cliver`) is observed
-  in the artifact but not merged.
+  SorobInspect reports both sections in order (`rsver`, `rssdkver`, `cliver`).
 - Expected behavior: stellar-xdr 28.0.1 rejects this valid artifact with
   `xdr value max length exceeded`; stellar-xdr 30.0.0 decodes the spec.
   Import reporting is structural only and does not prove host acceptance or

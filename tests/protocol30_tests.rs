@@ -90,10 +90,9 @@ fn real_protocol30_sdk_cli_artifact_decodes() {
         "rejected"
     );
 
-    // Metadata is still first-wins: only the SDK section is reported; the
-    // CLI section (cliver) is observed in the artifact but not merged.
+    // All metadata sections are reported in order, including CLI cliver.
     assert_eq!(report.meta.status, "decoded");
-    assert_eq!(report.meta.entries.len(), 2);
+    assert_eq!(report.meta.entries.len(), 3);
     assert_eq!(report.meta.entries[0].key, "rsver");
     assert_eq!(report.meta.entries[0].val, "1.100.0");
     assert_eq!(report.meta.entries[1].key, "rssdkver");
@@ -103,7 +102,8 @@ fn real_protocol30_sdk_cli_artifact_decodes() {
         .entries
         .iter()
         .any(|e| e.key == "rssdk_spec_shaking"));
-    assert!(!report.meta.entries.iter().any(|e| e.key == "cliver"));
+    assert_eq!(report.meta.entries[2].key, "cliver");
+    assert!(report.meta.entries[2].val.starts_with("30.0.1#"));
 
     let spec = report.spec.expect("spec");
     let type_names: Vec<_> = spec.types.iter().map(|t| t.name.as_str()).collect();

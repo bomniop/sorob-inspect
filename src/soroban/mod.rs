@@ -442,7 +442,10 @@ pub fn inspect_soroban(bytes: &[u8], validate: bool) -> Result<SorobanReport, So
     // reported as `not_applicable` with a reason (issue #1), never as an
     // error — many valid modules carry no metadata section. Duplicate
     // sections are normal here (the SDK emits one, `stellar contract build`
-    // appends a second) and are NOT a duplicate diagnostic; first-wins.
+    // appends a second) and are NOT a duplicate diagnostic. All sections are
+    // aggregated in section then entry order, duplicate keys preserved; any
+    // empty/malformed section makes the report `undecodable` with no partial
+    // entries.
     let meta = match decode_meta_from_wasm(bytes)? {
         Some(m) => m,
         None => ContractMetaReport {
@@ -544,21 +547,24 @@ fn find_named_custom_section(
     bytes: &[u8],
     name: &str,
 ) -> Result<(Option<Vec<u8>>, usize), SorobanError> {
-    let mut first: Option<Vec<u8>> = None;
-    let mut count = 0;
+    let sections = find_named_custom_sections(bytes, name)?;
+    let count = sections.len();
+    Ok((sections.into_iter().next(), count))
+}
+
+/// Return every custom section with `name`, in module order.
+fn find_named_custom_sections(bytes: &[u8], name: &str) -> Result<Vec<Vec<u8>>, SorobanError> {
+    let mut sections = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         let payload =
             payload.map_err(|e| SorobanError::Wasm(InspectError::Malformed(e.to_string())))?;
         if let wasmparser::Payload::CustomSection(section) = payload {
             if section.name() == name {
-                count += 1;
-                if first.is_none() {
-                    first = Some(section.data().to_vec());
-                }
+                sections.push(section.data().to_vec());
             }
         }
     }
-    Ok((first, count))
+    Ok(sections)
 }
 
 /// Detect duplicate `contractspecv0` / `contractenvmetav0` custom sections.
@@ -708,28 +714,44 @@ pub struct ContractMetaReport {
     pub reason: Option<String>,
 }
 
-/// Extract the `contractmetav0` custom-section payload, if present.
-///
-/// Returns `Ok(None)` when the section is absent. First-wins when several
-/// sections exist — the SDK emits one section and `stellar contract build`
-/// appends a second (`cliver`), so duplicates are normal here and are NOT a
-/// diagnostic (unlike `contractspecv0` / `contractenvmetav0`, issue #4).
-fn extract_meta_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>, SorobanError> {
-    let (first, _) = find_named_custom_section(bytes, "contractmetav0")?;
-    Ok(first)
-}
-
 /// Decode contract metadata from a module.
 ///
-/// Returns `Ok(None)` when the module has no `contractmetav0` section. When
-/// the section exists, every `ScMetaEntry` must decode; a single malformed
-/// entry makes the whole section `undecodable` rather than reporting partial
-/// data, so the report never presents a half-decoded picture.
+/// Returns `Ok(None)` when the module has no `contractmetav0` section.
+/// Multiple sections are normal (for example, the SDK section followed by a
+/// Stellar CLI section containing `cliver` and sometimes `source_repo`), so
+/// entries from every section are concatenated in module-section order and,
+/// within each section, entry order. Duplicate keys are preserved and never
+/// overwritten. If any section is empty or malformed, the whole report is
+/// `undecodable` with no partial entries; the error identifies the
+/// one-based section position.
 pub fn decode_meta_from_wasm(bytes: &[u8]) -> Result<Option<ContractMetaReport>, SorobanError> {
-    let Some(raw) = extract_meta_bytes(bytes)? else {
+    let sections = find_named_custom_sections(bytes, "contractmetav0")?;
+    if sections.is_empty() {
         return Ok(None);
-    };
-    Ok(Some(decode_meta_raw(&raw)))
+    }
+    let mut entries = Vec::new();
+    for (index, raw) in sections.iter().enumerate() {
+        let report = decode_meta_raw(raw);
+        if report.status != "decoded" {
+            return Ok(Some(ContractMetaReport {
+                status: "undecodable".to_string(),
+                entries: Vec::new(),
+                error: Some(format!(
+                    "contractmetav0 section {}: {}",
+                    index + 1,
+                    report.error.unwrap_or_else(|| "undecodable".to_string())
+                )),
+                reason: None,
+            }));
+        }
+        entries.extend(report.entries);
+    }
+    Ok(Some(ContractMetaReport {
+        status: "decoded".to_string(),
+        entries,
+        error: None,
+        reason: None,
+    }))
 }
 
 /// Decode raw `contractmetav0` bytes into a [`ContractMetaReport`].
@@ -1383,7 +1405,7 @@ mod tests {
         // Ground truth: test_soroban.wasm was built with stellar-cli 28.1.0
         // / soroban-sdk 28.0.0 and carries two contractmetav0 sections —
         // the SDK's (rsver, rssdkver, rssdk_spec_shaking) and stellar-cli's
-        // (cliver). First-wins: only the SDK section is decoded.
+        // (cliver). Both are decoded in section order.
         let wasm = include_bytes!("../../tests/fixtures/test_soroban.wasm");
         let m = decode_meta_from_wasm(wasm).expect("decodes");
         let m = m.expect("section present");
@@ -1403,12 +1425,53 @@ mod tests {
                     key: "rssdk_spec_shaking".to_string(),
                     val: "2".to_string(),
                 },
+                ContractMetaEntry {
+                    key: "cliver".to_string(),
+                    val: "28.1.0#c0f4d0da891bbf214c08b8c5035ae6db80e9a3bd".to_string(),
+                },
             ]
         );
-        assert!(
-            !m.entries.iter().any(|e| e.key == "cliver"),
-            "second section (cliver) must not leak into the first-wins decode"
+    }
+
+    #[test]
+    fn meta_from_wasm_preserves_section_entry_order_and_duplicate_keys() {
+        let mut wasm = append_custom_section(
+            EMPTY_WASM.to_vec(),
+            b"contractmetav0",
+            &meta_payload(&[("custom", "first"), ("rsver", "1.99.0")]),
         );
+        wasm = append_custom_section(
+            wasm,
+            b"contractmetav0",
+            &meta_payload(&[("cliver", "28.1.0"), ("custom", "second")]),
+        );
+        let m = decode_meta_from_wasm(&wasm).unwrap().unwrap();
+        assert_eq!(
+            m.entries
+                .iter()
+                .map(|e| (e.key.as_str(), e.val.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("custom", "first"),
+                ("rsver", "1.99.0"),
+                ("cliver", "28.1.0"),
+                ("custom", "second")
+            ]
+        );
+    }
+
+    #[test]
+    fn meta_from_wasm_malformed_later_section_has_no_partial_entries() {
+        let mut wasm = append_custom_section(
+            EMPTY_WASM.to_vec(),
+            b"contractmetav0",
+            &meta_payload(&[("rsver", "1.99.0")]),
+        );
+        wasm = append_custom_section(wasm, b"contractmetav0", &[0xff, 0xff]);
+        let m = decode_meta_from_wasm(&wasm).unwrap().unwrap();
+        assert_eq!(m.status, "undecodable");
+        assert!(m.entries.is_empty());
+        assert!(m.error.unwrap().contains("section 2"));
     }
 
     // --- contractmetav0 surfacing in SorobanReport (issue #1, slice 2) ---
@@ -1454,7 +1517,7 @@ mod tests {
     fn duplicate_contract_meta_sections_are_normal_not_a_diagnostic() {
         // Two contractmetav0 sections are normal (SDK + stellar-cli append
         // their own) and must NOT be reported by the issue-#4 duplicate
-        // diagnostic; first-wins still applies.
+        // diagnostic; entries from both sections are reported.
         let mut wasm = EMPTY_WASM.to_vec();
         wasm = append_custom_section(
             wasm,
@@ -1470,8 +1533,9 @@ mod tests {
         assert!(report.has_contract_meta);
         assert!(report.duplicate_sections.is_empty());
         assert_eq!(report.meta.status, "decoded");
-        assert_eq!(report.meta.entries.len(), 1);
+        assert_eq!(report.meta.entries.len(), 2);
         assert_eq!(report.meta.entries[0].key, "rsver");
+        assert_eq!(report.meta.entries[1].key, "cliver");
     }
 
     // --- duplicate contractspecv0 / contractenvmetav0 sections (issue #4) ---

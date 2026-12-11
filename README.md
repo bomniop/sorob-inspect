@@ -266,7 +266,11 @@ reports it as `meta`:
   them (`Contract metadata: rsver=1.99.0, rssdkver=28.0.0#…`).
 - Two `contractmetav0` sections are normal — the SDK emits one and
   `stellar contract build` appends a second (`cliver`) — so they are **not**
-  reported by the duplicate-section diagnostic; the first section wins.
+  reported by the duplicate-section diagnostic. Entries from all metadata
+  sections are concatenated in section and entry order, including `cliver`
+  and `source_repo` when present; duplicate keys are preserved. If any
+  section is empty or malformed, the whole metadata report is
+  `undecodable` with no partial entries and identifies the section position.
 
 This is structural reporting only: the tool reports which SDK version built
 the artifact, never whether that version is "too old" or "vulnerable".
@@ -366,6 +370,9 @@ Comparison rules:
   are no changes.
 - `--fail-on-breaking` continues to gate only the spec-level verdict. Structural
   export changes do not change the exit code.
+- The legacy `exports_added` / `exports_removed` lists use the same name +
+  external-kind identity. A Wasm index is displayed for genuinely added or
+  removed exports, but an index shift alone is not an addition/removal.
 
 ## Compatibility findings (inspect)
 
@@ -981,6 +988,17 @@ assume every value is identical to v0.2.0 for the same input.
   `soroban-env-host 28.0.2` to `30.0.1`; this updates the diagnostic citation
   only, does not change the offline rule or verdict, and is not proof of host
   acceptance.
+- **Contract metadata aggregates all sections.** `meta.entries` now collects
+  every `contractmetav0` section in module-section then entry order, so
+  `cliver` and `source_repo` appear when present. Duplicate keys are
+  preserved, never overwritten. If any section is empty or malformed, the
+  whole metadata report is `undecodable` with no partial entries and the
+  section position in the error. First-wins still applies to duplicate
+  `contractspecv0` / `contractenvmetav0` sections.
+- **Wasm index is not export identity.** The legacy `exports_added` /
+  `exports_removed` lists now identify exports by name + external kind, so an
+  index shift alone is no longer reported as added plus removed. Genuinely
+  added/removed entries still display `idx=...`, and verdicts are unchanged.
 
 ## Limitations
 
@@ -1024,6 +1042,10 @@ assume every value is identical to v0.2.0 for the same input.
   `element_type` is a `RefType` Debug string, while `heap_type` is a
   `HeapType` Debug string.
 - No network access; purely local analysis.
+- A manifest-first public release corpus (P20/P22/P27/P28; no public
+  P29/P30 claim) is documented in `tests/corpus/README.md`. Public binaries
+  are not copied into the repository, and release artifacts are not
+  automatically deployed binaries.
 - Fixture provenance is documented in `tests/fixtures/README.md`. The committed
   UDT binaries were built from the original session's contract source, which is
   not embedded in the repo, so a rebuild is not guaranteed to be byte-identical
