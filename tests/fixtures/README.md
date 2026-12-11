@@ -238,3 +238,49 @@ Provenance of the committed A/B binaries:
 - The committed fixtures remain the originals; the CI integrity checks (decode
   + size) enforce the original binaries. The committed source is the best
   available provenance record, not a byte-exact build recipe.
+
+## protocol30.wasm (2750 bytes) — Protocol 30 compatibility evidence
+
+- Source: `source/protocol30.rs`, committed verbatim
+- Built: 2026-12-11 with official stellar-cli 30.0.1
+  (`f2a7b74175c34585f3b30a1abf42a2d41cbcc390`, stellar-xdr 30.0.0),
+  soroban-sdk exactly 30.0.0, rustc 1.100.0, target `wasm32v1-none`
+- CLI archive: official `stellar/stellar-cli` v30.0.1
+  `stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz`, sha256
+  `48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f`
+- Contents: env-meta 30/0; duplicate Rust `State` types reduced by the CLI
+  to `State`/`State2`; struct/union/error enum; a 61-byte UDT name; a
+  33-byte event name with explicit 9-byte prefix topic; `MuxedAddress`; and
+  real SDK ML-DSA calls importing `c.A`, `c.B`, and `c.C`
+- Metadata observed with stellar-cli: `rsver=1.100.0`,
+  `rssdkver=30.0.0#414dd7dd95e6798db7d23899f94187017e41077d`,
+  `cliver=30.0.1#f2a7b74175c34585f3b30a1abf42a2d41cbcc390`.
+  Metadata reporting is still first-wins, so SorobInspect reports only the
+  SDK section (`rsver`, `rssdkver`); the CLI metadata (`cliver`) is observed
+  in the artifact but not merged.
+- Expected behavior: stellar-xdr 28.0.1 rejects this valid artifact with
+  `xdr value max length exceeded`; stellar-xdr 30.0.0 decodes the spec.
+  Import reporting is structural only and does not prove host acceptance or
+  host-import signature/protocol validation.
+- sha256: `b4fdfe790eb82447869c580996b7ae0aad5a0140ecc48b7bae7c23e66d7cfb24`
+
+Reproduction (the CLI 30.0.1 template initially named SDK 29, so the exact
+SDK pin is explicit):
+
+```bash
+stellar contract init p30 --name p30
+sed -i 's/soroban-sdk = "29"/soroban-sdk = "=30.0.0"/' p30/Cargo.toml
+cp tests/fixtures/source/protocol30.rs p30/contracts/p30/src/lib.rs
+rm -f p30/contracts/p30/src/test.rs
+(cd p30 && stellar contract build)
+cp p30/target/wasm32v1-none/release/p30.wasm tests/fixtures/protocol30.wasm
+```
+
+The fixture project's transitive Cargo.lock is not committed, matching the
+existing fixtures; exact SDK/CLI/rustc versions and the artifact hash above
+are recorded, but future transitive dependency resolution may change bytes.
+
+Synthetic raw-XDR boundary cases in `tests/protocol30_tests.rs` are not
+SDK-built artifacts. They encode only `SCSpecEntry` struct/event framing to
+test type names at 60/61/1024/1025 bytes and event names at
+32/33/1024/1025 bytes, plus truncated/unknown entries.

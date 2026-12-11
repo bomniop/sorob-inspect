@@ -6,7 +6,7 @@ Thank you for your interest in contributing. This document explains how to work 
 
 ### Prerequisites
 
-- Rust toolchain compatible with the crate's declared MSRV (`rust-version = 1.85` in `Cargo.toml`).
+- Rust toolchain compatible with the crate's declared MSRV (`rust-version = 1.87` in `Cargo.toml`).
 - `cargo`, `rustfmt`, and `clippy` components installed.
 
 ### Setup

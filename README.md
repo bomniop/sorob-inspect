@@ -49,7 +49,7 @@ sorob-inspect diff old.wasm new.wasm --json
 ## Contract-spec decoding
 
 The `contractspecv0` custom section is decoded using the official `stellar-xdr`
-crate (28.0.1) with the same resource limits as `soroban-spec` (depth 500,
+crate (30.0.0) with the same resource limits as `soroban-spec` (depth 500,
 16 MiB). Decoded data is exposed in the `spec` field of the `validate` output
 and includes:
 
@@ -123,11 +123,19 @@ declared environment interface version, and reports it as `env_meta`:
 - When the module has no `contractenvmetav0` section the field is omitted
   entirely — absence is not reported as a zero version.
 
-This mirrors the host's own rule: `soroban-env-host 28.0.2`
-(`src/vm/parsed_module.rs:472-500`, `check_meta_section`) requires the section
+This mirrors the host's own rule: `soroban-env-host 30.0.1`
+(`src/vm/parsed_module.rs:458-486`, `check_meta_section`) requires the section
 and its first entry to be an interface version, then validates `protocol` /
-`pre_release` against the ledger protocol (`:322-395`,
+`pre_release` against the ledger protocol (`:308-387`,
 `check_contract_interface_version`).
+
+Protocol 30 evidence is intentionally bounded: a real soroban-sdk 30.0.0 /
+stellar-cli 30.0.1 fixture covers env-meta 30/0, long UDT/event names,
+duplicate-name disambiguation, UDT/event/error decoding, `MuxedAddress`, and
+structural reporting of ML-DSA imports `c.A`, `c.B`, and `c.C`. It does not
+prove host acceptance, host-import signature/protocol validation, ABI
+compatibility, or every Protocol 30 artifact. Generic Wasm validation with
+all wasmparser features is not host compatibility evidence.
 
 ### Why there is no compatibility verdict for the version
 
@@ -953,6 +961,27 @@ Field semantics:
   `analysis` is not populated (the library-level `inspect` does not run it; the
   CLI `inspect` command does).
 
+## Compatibility notes (unreleased)
+
+Changes since v0.2.0 that consumers should be aware of. The JSON shape stays
+structurally compatible (`schema_version` remains `1`; no fields were renamed
+or removed), but output **semantics** changed in the cases below — do not
+assume every value is identical to v0.2.0 for the same input.
+
+- **MSRV raised to Rust 1.87** (`rust-version = "1.87"`), because
+  `stellar-xdr` 30 requires it.
+- **Protocol 30 evidence is limited.** `stellar-xdr` was upgraded to 30.0.0
+  and a self-built Protocol 30 fixture (env-meta 30/0, 61-byte UDT name,
+  33-byte event name, `State`/`State2`, `MuxedAddress`, structural ML-DSA
+  imports) decodes without a Protocol 28 regression. Maximum name-length
+  boundaries are synthetic raw-XDR tests. There is no tested public or
+  deployed P29/P30 binary, no host-acceptance proof, and no host-import
+  registry or ABI verification; `WasmFeatures::all()` is not a host profile.
+- The host citation in `INTERFACE_VERSION_DIAGNOSTIC` was updated from
+  `soroban-env-host 28.0.2` to `30.0.1`; this updates the diagnostic citation
+  only, does not change the offline rule or verdict, and is not proof of host
+  acceptance.
+
 ## Limitations
 
 - Very large WASM files are fully loaded into memory during inspection (no streaming).
@@ -1009,10 +1038,8 @@ Field semantics:
 4. Keep dependencies minimal — avoid pulling in heavy crates for small features.
 5. Do not claim compatibility verdicts beyond the documented structural rules.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contribution guide.
+
 ## License
 
 MIT OR Apache-2.0
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
