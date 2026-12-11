@@ -105,3 +105,7 @@ jobs:
       - name: Verify Protocol 30 fixture SHA-256
         run: |
           echo "b4fdfe790eb82447869c580996b7ae0aad5a0140ecc48b7bae7c23e66d7cfb24  tests/fixtures/protocol30.wasm" | sha256sum --check --strict -
+      - name: Verify all committed Wasm artifacts against SHA256SUMS
+        run: |
+          sha256sum --check --strict tests/fixtures/SHA256SUMS
+          diff -u <(awk '{print $2}' tests/fixtures/SHA256SUMS | LC_ALL=C sort) <(find tests/fixtures examples/upgrade-compatibility/artifacts -name '*.wasm' -type f | LC_ALL=C sort)
