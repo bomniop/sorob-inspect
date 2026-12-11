@@ -86,9 +86,9 @@ pub struct SorobanReport {
 /// The section carries an XDR stream of `ScEnvMetaEntry` unions. The Soroban
 /// host requires the section to exist and its first entry to be an
 /// `SC_ENV_META_KIND_INTERFACE_VERSION`; otherwise instantiation fails
-/// (`soroban-env-host 28.0.2`, `src/vm/parsed_module.rs:472-500`,
+/// (`soroban-env-host 30.0.1`, `src/vm/parsed_module.rs:458-486`,
 /// `check_meta_section`). The host then checks the version against the ledger
-/// protocol (`:322-395`, `check_contract_interface_version`).
+/// protocol (`:308-387`, `check_contract_interface_version`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EnvMetaReport {
     /// `decoded` when the first entry was an interface version, or
@@ -127,11 +127,11 @@ pub struct EnvMetaReport {
 /// than guess (or perform an unverified network lookup), the decoded value is
 /// reported together with this guidance so the operator can evaluate it.
 ///
-/// Rule source: `soroban-env-host 28.0.2`, `src/vm/parsed_module.rs`,
-/// `check_contract_interface_version` (lines 322-400).
+/// Rule source: `soroban-env-host 30.0.1`, `src/vm/parsed_module.rs`,
+/// `check_contract_interface_version` (lines 308-387).
 pub const INTERFACE_VERSION_DIAGNOSTIC: &str = "\
 The Soroban host accepts a module only in the context of a target ledger \
-protocol. Its check (soroban-env-host 28.0.2, src/vm/parsed_module.rs, \
+protocol. Its check (soroban-env-host 30.0.1, src/vm/parsed_module.rs, \
 check_contract_interface_version) compares got_proto (this module's declared \
 protocol) against want_proto = min(curr_ledger_protocol, host_protocol): \
 (1) got_proto > want_proto is rejected as \"contract protocol number is newer \
@@ -159,7 +159,7 @@ pub struct EnvMetaAssessmentInputs {
 }
 
 /// Outcome of applying the host's interface-version acceptance rule
-/// (line 322-400 of `soroban-env-host 28.0.2`, production / non-`next` build)
+/// (lines 308-387 of `soroban-env-host 30.0.1`, production / non-`next` build)
 /// to a decoded interface version.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EnvMetaAssessment {
@@ -604,7 +604,7 @@ fn extract_env_meta_bytes(bytes: &[u8]) -> Result<Option<Vec<u8>>, SorobanError>
 /// Returns `Ok(None)` when the module has no `contractenvmetav0` section. When
 /// the section exists, its first `ScEnvMetaEntry` must be an
 /// `ScEnvMetaKindInterfaceVersion` — the same rule the Soroban host enforces
-/// (`soroban-env-host 28.0.2`, `src/vm/parsed_module.rs:472-500`). A section
+/// (`soroban-env-host 30.0.1`, `src/vm/parsed_module.rs:458-486`). A section
 /// that cannot be read is reported as `undecodable` rather than treated as an
 /// error, so a malformed section is visible without aborting the whole report.
 pub fn decode_env_meta_from_wasm(bytes: &[u8]) -> Result<Option<EnvMetaReport>, SorobanError> {
@@ -658,7 +658,7 @@ pub fn decode_env_meta_raw(raw: &[u8]) -> EnvMetaReport {
 ///
 /// The section is a stream of `ScMetaEntry` unions; every entry the SDK
 /// toolchain emits is an `ScMetaV0` with a plain string key and value
-/// (`stellar-xdr 28.0.1`, `ScMetaEntry` / `ScMetaV0`). Entries are reported
+/// (`stellar-xdr 30.0.0`, `ScMetaEntry` / `ScMetaV0`). Entries are reported
 /// in section order; duplicate keys are kept as-is (structural reporting
 /// only — the tool never judges what a key means).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -671,7 +671,7 @@ pub struct ContractMetaEntry {
 
 /// Decoded contract metadata (`contractmetav0`).
 ///
-/// Encoding, verified against the pinned `stellar-xdr 28.0.1` types and a
+/// Encoding, verified against the pinned `stellar-xdr 30.0.0` types and a
 /// real SDK-built artifact (`tests/fixtures/test_soroban.wasm`, built with
 /// stellar-cli 28.1.0 / soroban-sdk 28.0.0): the section is a stream of
 /// `ScMetaEntry` values, each `int32 discriminant 0`

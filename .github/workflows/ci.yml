@@ -42,21 +42,22 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
 
   # Verifies the crate still builds with the declared MSRV (rust-version =
-  # 1.85 in Cargo.toml). Uses the committed lockfile. Catches accidental
+  # 1.87 in Cargo.toml). Uses the committed lockfile. Catches accidental
   # MSRV bumps from new dependencies or language features.
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.87
       - name: cargo check --locked
         run: cargo check --locked
 
   # Verifies committed fixtures still decode correctly against the pinned
-  # stellar-xdr version. Full contract rebuild requires stellar-cli 28.1.0
-  # (too heavy for CI); fixture provenance + reproduction steps are in
-  # tests/fixtures/README.md.
+  # stellar-xdr version. Fixtures span toolchains (the older contracts were
+  # built with stellar-cli 28.1.0; protocol30.wasm with stellar-cli 30.0.1 /
+  # soroban-sdk 30.0.0). Full contract rebuilds are too heavy for CI; fixture
+  # provenance + reproduction steps are in tests/fixtures/README.md.
   fixture-integrity:
     name: Fixture Integrity
     runs-on: ubuntu-latest
@@ -76,6 +77,7 @@ jobs:
           ./target/debug/sorob-inspect validate tests/fixtures/duplicate_env_meta.wasm --json
           ./target/debug/sorob-inspect inspect tests/fixtures/ref_types.wasm --json
           ./target/debug/sorob-inspect inspect tests/fixtures/gc_types.wasm --json
+          ./target/debug/sorob-inspect validate tests/fixtures/protocol30.wasm --json
       - name: Verify fixture sizes are stable
         run: |
           test $(stat -c%s tests/fixtures/udt_contract_a.wasm) -eq 3914
@@ -89,3 +91,12 @@ jobs:
           test $(stat -c%s tests/fixtures/duplicate_env_meta.wasm) -eq 665
           test $(stat -c%s tests/fixtures/ref_types.wasm) -eq 94
           test $(stat -c%s tests/fixtures/gc_types.wasm) -eq 83
+          test $(stat -c%s tests/fixtures/protocol30.wasm) -eq 2750
+      # Offline byte-identity check for the Protocol 30 fixture, in addition
+      # to the size/decode checks above. Expected hash is the verified
+      # provenance hash recorded in tests/fixtures/README.md; a mismatch
+      # fails CI. Older fixtures are not hash-pinned (their rebuilds are not
+      # guaranteed byte-identical).
+      - name: Verify Protocol 30 fixture SHA-256
+        run: |
+          echo "b4fdfe790eb82447869c580996b7ae0aad5a0140ecc48b7bae7c23e66d7cfb24  tests/fixtures/protocol30.wasm" | sha256sum --check --strict -
