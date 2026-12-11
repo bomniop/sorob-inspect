@@ -3070,7 +3070,12 @@ pub fn analyze(bytes: &[u8]) -> Result<Analysis, InspectError> {
                     match import.ty {
                         TypeRef::Func(_) => func_count += 1,
                         TypeRef::Table(_) => imported_tables.push(label),
-                        TypeRef::Memory(_) => imported_memories.push(label),
+                        TypeRef::Memory(mem) => {
+                            if mem.memory64 {
+                                seen_memory64 = true;
+                            }
+                            imported_memories.push(label);
+                        }
                         TypeRef::Global(_) => imported_globals.push(label),
                         TypeRef::Tag(_) => {}
                     }
@@ -3174,7 +3179,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Analysis, InspectError> {
     // Coverage: which areas ran a rule vs which have no implemented rule.
     // `checked` is sorted for deterministic output. `not_checked` names every
     // compatibility area the repository has no verified Soroban rule for.
-    let mut checked: Vec<String> = Vec::new();
+    let mut checked: Vec<String> = vec!["memory64".to_string()];
     if float_probe_ran {
         checked.push("float_ops".to_string());
     }
@@ -3185,7 +3190,6 @@ pub fn analyze(bytes: &[u8]) -> Result<Analysis, InspectError> {
             "component_model".to_string(),
             "exceptions".to_string(),
             "gc".to_string(),
-            "memory64".to_string(),
             "multi_memory".to_string(),
             "simd".to_string(),
             "tail_calls".to_string(),
@@ -3760,6 +3764,41 @@ mod tests {
         assert_eq!(mem.max_pages, Some(4));
     }
 
+    #[test]
+    fn analyze_detects_imported_defined_both_and_none_memory64_with_coverage() {
+        // 1. Imported memory64 only
+        let mut imp_only = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        imp_only.extend_from_slice(&[
+            0x02, 0x0d, 0x01, 0x03, b'e', b'n', b'v', 0x03, b'm', b'e', b'm', 0x02, 0x05, 0x02, 0x04,
+        ]);
+        let r1 = analyze(&imp_only, false).unwrap();
+        assert_eq!(r1.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+        assert!(r1.coverage.checked.contains(&"memory64".to_string()));
+        assert!(!r1.coverage.not_checked.contains(&"memory64".to_string()));
+
+        // 2. Defined memory64 only
+        let mut def_only = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        def_only.extend_from_slice(&[0x05, 0x04, 0x01, 0x05, 0x01, 0x02]);
+        let r2 = analyze(&def_only, false).unwrap();
+        assert_eq!(r2.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+        assert_eq!(r1.findings[0].message, r2.findings[0].message);
+
+        // 3. Both imported and defined memory64 -> no duplicate findings
+        let mut both = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        both.extend_from_slice(&[
+            0x02, 0x0d, 0x01, 0x03, b'e', b'n', b'v', 0x03, b'm', b'e', b'm', 0x02, 0x05, 0x02, 0x04,
+            0x05, 0x04, 0x01, 0x05, 0x01, 0x02,
+        ]);
+        let r3 = analyze(&both, false).unwrap();
+        assert_eq!(r3.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+
+        // 4. No memory64 -> no finding, coverage still deterministic
+        let r4 = analyze(EMPTY_WASM, false).unwrap();
+        assert_eq!(r4.findings.iter().filter(|f| f.code == "memory64").count(), 0);
+        assert_eq!(r4.coverage.checked, vec!["memory64".to_string()]);
+        assert!(!r4.coverage.not_checked.contains(&"memory64".to_string()));
+    }
+
     /// Build a module with one imported table (funcref, min 1, no max).
     fn module_with_imported_table() -> Vec<u8> {
         let mut b = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
@@ -3850,6 +3889,41 @@ mod tests {
         assert!(mem.is64, "memory64 flag must be detected");
         assert_eq!(mem.min_pages, 2);
         assert_eq!(mem.max_pages, Some(4));
+    }
+
+    #[test]
+    fn analyze_detects_imported_defined_both_and_none_memory64_with_coverage() {
+        // 1. Imported memory64 only
+        let mut imp_only = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        imp_only.extend_from_slice(&[
+            0x02, 0x0d, 0x01, 0x03, b'e', b'n', b'v', 0x03, b'm', b'e', b'm', 0x02, 0x05, 0x02, 0x04,
+        ]);
+        let r1 = analyze(&imp_only, false).unwrap();
+        assert_eq!(r1.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+        assert!(r1.coverage.checked.contains(&"memory64".to_string()));
+        assert!(!r1.coverage.not_checked.contains(&"memory64".to_string()));
+
+        // 2. Defined memory64 only
+        let mut def_only = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        def_only.extend_from_slice(&[0x05, 0x04, 0x01, 0x05, 0x01, 0x02]);
+        let r2 = analyze(&def_only, false).unwrap();
+        assert_eq!(r2.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+        assert_eq!(r1.findings[0].message, r2.findings[0].message);
+
+        // 3. Both imported and defined memory64 -> no duplicate findings
+        let mut both = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        both.extend_from_slice(&[
+            0x02, 0x0d, 0x01, 0x03, b'e', b'n', b'v', 0x03, b'm', b'e', b'm', 0x02, 0x05, 0x02, 0x04,
+            0x05, 0x04, 0x01, 0x05, 0x01, 0x02,
+        ]);
+        let r3 = analyze(&both, false).unwrap();
+        assert_eq!(r3.findings.iter().filter(|f| f.code == "memory64").count(), 1);
+
+        // 4. No memory64 -> no finding, coverage still deterministic
+        let r4 = analyze(EMPTY_WASM, false).unwrap();
+        assert_eq!(r4.findings.iter().filter(|f| f.code == "memory64").count(), 0);
+        assert_eq!(r4.coverage.checked, vec!["memory64".to_string()]);
+        assert!(!r4.coverage.not_checked.contains(&"memory64".to_string()));
     }
 
     #[test]
