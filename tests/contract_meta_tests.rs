@@ -77,12 +77,13 @@ fn run_validate_json(path: &std::path::Path) -> serde_json::Value {
 fn validate_reports_contract_metadata_on_real_fixture() {
     // Ground truth: test_soroban.wasm was built with stellar-cli 28.1.0 /
     // soroban-sdk 28.0.0; its first contractmetav0 section decodes to
-    // rsver 1.99.0, rssdkver 28.0.0#..., rssdk_spec_shaking 2.
+    // rsver 1.99.0, rssdkver 28.0.0#..., rssdk_spec_shaking 2, then
+    // cliver from the CLI-appended second section.
     let wasm = fs::read(fixture_path()).expect("fixture exists");
     let report = inspect_soroban(&wasm, false).expect("fixture parses");
     assert!(report.has_contract_meta, "fixture has contractmetav0");
     assert_eq!(report.meta.status, "decoded");
-    assert_eq!(report.meta.entries.len(), 3);
+    assert_eq!(report.meta.entries.len(), 4);
     assert_eq!(report.meta.entries[0].key, "rsver");
     assert_eq!(report.meta.entries[0].val, "1.99.0");
     assert_eq!(report.meta.entries[1].key, "rssdkver");

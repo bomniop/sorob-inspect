@@ -8,7 +8,7 @@ use sorob_inspect::wasm::{
     analyze, inspect, DataSegmentMode, ElementExpr, ElementItem, ElementKind, ElementRefResolution,
     ElementSegmentMode, OffsetExpr, WasmReport,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -1051,12 +1051,20 @@ fn build_diff(old: &WasmReport, new: &WasmReport) -> DiffReport {
                 .map(|i| format!("{}::{} [{}]", i.module, i.name, i.kind)),
         )
     };
+    // Export identity is name + external kind. The index is only a position
+    // in this module's index space, so including it in identity would report
+    // every shifted export as both removed and added. Keep it in the display
+    // string for genuinely added/removed exports to preserve the JSON shape.
     let export_key = |r: &WasmReport| {
-        key_set(
-            r.exports
-                .iter()
-                .map(|e| format!("{} [{}] idx={}", e.name, e.kind, e.index)),
-        )
+        r.exports
+            .iter()
+            .map(|e| {
+                (
+                    (e.name.clone(), e.kind.clone()),
+                    format!("{} [{}] idx={}", e.name, e.kind, e.index),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
     };
     let section_key = |r: &WasmReport| key_set(r.custom_sections.iter().map(|s| s.name.clone()));
 
@@ -1069,8 +1077,16 @@ fn build_diff(old: &WasmReport, new: &WasmReport) -> DiffReport {
         new_size_bytes: new.size_bytes,
         imports_added: ni.difference(&oi).cloned().collect(),
         imports_removed: oi.difference(&ni).cloned().collect(),
-        exports_added: ne.difference(&oe).cloned().collect(),
-        exports_removed: oe.difference(&ne).cloned().collect(),
+        exports_added: ne
+            .iter()
+            .filter(|(key, _)| !oe.contains_key(*key))
+            .map(|(_, display)| display.clone())
+            .collect(),
+        exports_removed: oe
+            .iter()
+            .filter(|(key, _)| !ne.contains_key(*key))
+            .map(|(_, display)| display.clone())
+            .collect(),
         custom_sections_added: ns.difference(&os).cloned().collect(),
         custom_sections_removed: os.difference(&ns).cloned().collect(),
         abi_compatibility: "not-assessed",

@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "observed_on": "2026-12-11",
+  "policy": "Manifest-first: public binaries are downloaded to a temporary directory and are not copied into this repository. Release artifacts are not automatically deployed binaries. No public P25 entry is included because Upshift is excluded pending BSL review; Trustless Work is deferred. This corpus does not prove public P29/P30 compatibility or host acceptance.",
+  "artifacts": [
+    {
+      "id": "reflector-pulse-v6.0.1",
+      "project": "Reflector Pulse",
+      "owner": "reflector-network",
+      "repository": "https://github.com/reflector-network/reflector-contract",
+      "release": "v6.0.1_reflector-pulse-contract_cli27.0.0",
+      "release_url": "https://github.com/reflector-network/reflector-contract/releases/tag/v6.0.1_reflector-pulse-contract_cli27.0.0",
+      "asset_url": "https://github.com/reflector-network/reflector-contract/releases/download/v6.0.1_reflector-pulse-contract_cli27.0.0/reflector-pulse-contract_v6.0.1.wasm",
+      "sha256": "8ecd1857496df2c15aaab4d18d2d7689542a62814245e9b2c613c609b86bd11c",
+      "wasm_hash": "8ecd1857496df2c15aaab4d18d2d7689542a62814245e9b2c613c609b86bd11c",
+      "size_bytes": 19169,
+      "env_meta": {
+        "protocol": 27,
+        "pre_release": 0
+      },
+      "toolchain": {
+        "rustc": "1.97.1",
+        "soroban_sdk": "27.0.2#45d378a6cb4a026d23fc7286b6ee3add9c9dd0b9",
+        "stellar_cli_metadata": "27.0.0#5a7c5fe76530bf4248477ac812fc757146b98cc4"
+      },
+      "license": "MIT",
+      "provenance_confidence": "high",
+      "provenance": "Official project GitHub release; source_repo metadata; hash verified 2026-12-11.",
+      "optional": false,
+      "expected": {
+        "functions": 23,
+        "types": 6,
+        "events": 1,
+        "imports": 37,
+        "unmatched_exports": []
+      },
+      "claim_boundary": "GitHub release artifact; not automatically the currently deployed binary. Exit 0 is not host acceptance."
+    },
+    {
+      "id": "reflector-pulse-v7.1.0",
+      "project": "Reflector Pulse",
+      "owner": "reflector-network",
+      "repository": "https://github.com/reflector-network/reflector-contract",
+      "release": "v7.1.0_reflector-pulse-contract_cli28.1.0",
+      "release_url": "https://github.com/reflector-network/reflector-contract/releases/tag/v7.1.0_reflector-pulse-contract_cli28.1.0",
+      "asset_url": "https://github.com/reflector-network/reflector-contract/releases/download/v7.1.0_reflector-pulse-contract_cli28.1.0/reflector-pulse-contract_v7.1.0.wasm",
+      "sha256": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+      "wasm_hash": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+      "size_bytes": 20417,
+      "env_meta": {
+        "protocol": 28,
+        "pre_release": 0
+      },
+      "toolchain": {
+        "rustc": "1.99.0",
+        "soroban_sdk": "28.0.0#48d506712f964094d14176e2f0b02afcd1054567",
+        "stellar_cli_metadata": "28.1.0#c0f4d0da891bbf214c08b8c5035ae6db80e9a3bd"
+      },
+      "license": "MIT",
+      "provenance_confidence": "high",
+      "provenance": "Official project GitHub release; source_repo metadata and GitHub attestation observed in discovery; hash verified 2026-12-11.",
+      "optional": false,
+      "expected": {
+        "functions": 23,
+        "types": 6,
+        "events": 0,
+        "imports": 39,
+        "unmatched_exports": []
+      },
+      "claim_boundary": "GitHub release artifact; not automatically the currently deployed binary. Exit 0 is not host acceptance."
+    },
+    {
+      "id": "reflector-beam-v7.1.0",
+      "project": "Reflector Beam",
+      "owner": "reflector-network",
+      "repository": "https://github.com/reflector-network/reflector-contract",
+      "release": "v7.1.0_reflector-beam-contract_cli28.1.0",
+      "release_url": "https://github.com/reflector-network/reflector-contract/releases/tag/v7.1.0_reflector-beam-contract_cli28.1.0",
+      "asset_url": "https://github.com/reflector-network/reflector-contract/releases/download/v7.1.0_reflector-beam-contract_cli28.1.0/reflector-beam-contract_v7.1.0.wasm",
+      "sha256": "a007fc159ec8ab050d0b6023219990271d1945cb0ca2645cb35b882e8b6c14b5",
+      "wasm_hash": "a007fc159ec8ab050d0b6023219990271d1945cb0ca2645cb35b882e8b6c14b5",
+      "size_bytes": 22471,
+      "env_meta": {
+        "protocol": 28,
+        "pre_release": 0
+      },
+      "toolchain": {
+        "rustc": "1.99.0",
+        "soroban_sdk": "28.0.0#48d506712f964094d14176e2f0b02afcd1054567",
+        "stellar_cli_metadata": "28.1.0#c0f4d0da891bbf214c08b8c5035ae6db80e9a3bd"
+      },
+      "license": "MIT",
+      "provenance_confidence": "high",
+      "provenance": "Official project GitHub release; source_repo metadata; hash verified 2026-12-11.",
+      "optional": false,
+      "expected": {
+        "functions": 23,
+        "types": 7,
+        "events": 0,
+        "imports": 48,
+        "unmatched_exports": []
+      },
+      "claim_boundary": "GitHub release artifact; not automatically the currently deployed binary. Exit 0 is not host acceptance."
+    },
+    {
+      "id": "blend-pool-v2.0.0",
+      "project": "Blend Pool",
+      "owner": "blend-capital",
+      "repository": "https://github.com/blend-capital/blend-contracts-v2",
+      "release": "v2.0.0_pool_cli22.0.1",
+      "release_url": "https://github.com/blend-capital/blend-contracts-v2/releases/tag/v2.0.0_pool_cli22.0.1",
+      "asset_url": "https://github.com/blend-capital/blend-contracts-v2/releases/download/v2.0.0_pool_cli22.0.1/pool_v2.0.0.wasm",
+      "sha256": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+      "wasm_hash": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+      "size_bytes": 57328,
+      "env_meta": {
+        "protocol": 22,
+        "pre_release": 0
+      },
+      "toolchain": {
+        "rustc": "1.81.0",
+        "soroban_sdk": "22.0.7#211569aa49c8d896877dfca1f2eb4fe9071121c8",
+        "stellar_cli_metadata": null,
+        "release_tag_cli": "22.0.1"
+      },
+      "license": "MIT",
+      "provenance_confidence": "high",
+      "provenance": "Official project GitHub release; source_repo metadata and GitHub attestation observed in discovery; no cliver metadata; hash verified 2026-12-11.",
+      "optional": false,
+      "expected": {
+        "functions": 27,
+        "types": 19,
+        "events": 0,
+        "imports": 49,
+        "unmatched_exports": [
+          "_"
+        ]
+      },
+      "claim_boundary": "GitHub release artifact; not automatically the currently deployed binary. Exit 0 is not host acceptance."
+    },
+    {
+      "id": "soroswap-router-v0.0.1",
+      "project": "Soroswap Router",
+      "owner": "soroswap",
+      "repository": "https://github.com/soroswap/core",
+      "release": "workflow/sorobanBuildForStellarExpert__contracts_router_soroswap-router_pkg0.0.1_cli21.0.0",
+      "release_url": "https://github.com/soroswap/core/releases/tag/workflow/sorobanBuildForStellarExpert__contracts_router_soroswap-router_pkg0.0.1_cli21.0.0",
+      "asset_url": "https://github.com/soroswap/core/releases/download/workflow/sorobanBuildForStellarExpert__contracts_router_soroswap-router_pkg0.0.1_cli21.0.0/soroswap-router_v0.0.1.wasm",
+      "sha256": "314b95c59c0130ca0e987a1c458cd150979f9b341b43db4ad1ca8d517d5ee6c4",
+      "wasm_hash": "314b95c59c0130ca0e987a1c458cd150979f9b341b43db4ad1ca8d517d5ee6c4",
+      "size_bytes": 33754,
+      "env_meta": {
+        "protocol": 20,
+        "pre_release": 0
+      },
+      "toolchain": {
+        "rustc": "1.79.0",
+        "soroban_sdk": "20.2.0#6e198b79a51c48ccc8f22b02dcc4046d8cb7a887",
+        "stellar_cli_metadata": null,
+        "release_tag_cli": "21.0.0"
+      },
+      "license": "Apache-2.0",
+      "provenance_confidence": "medium",
+      "provenance": "Official project GitHub release; no cliver/source_repo metadata; hash verified 2026-12-11.",
+      "optional": true,
+      "expected": {
+        "functions": 20,
+        "types": 7,
+        "events": 0,
+        "imports": 28,
+        "unmatched_exports": [
+          "_"
+        ]
+      },
+      "claim_boundary": "GitHub release artifact; not automatically the currently deployed binary. Exit 0 is not host acceptance."
+    }
+  ],
+  "diff_pairs": [
+    {
+      "old": "reflector-pulse-v6.0.1",
+      "new": "reflector-pulse-v7.1.0",
+      "expected_spec_compatibility": "breaking",
+      "expected_events_removed": [
+        "UpdateEvent"
+      ],
+      "expected_structural_exports": "identical"
+    }
+  ]
+}
