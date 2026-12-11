@@ -282,3 +282,13 @@ Synthetic raw-XDR boundary cases in `tests/protocol30_tests.rs` are not
 SDK-built artifacts. They encode only `SCSpecEntry` struct/event framing to
 test type names at 60/61/1024/1025 bytes and event names at
 32/33/1024/1025 bytes, plus truncated/unknown entries.
+
+## Artifact Integrity Manifest (`SHA256SUMS`)
+
+All committed `.wasm` files under `tests/fixtures/` and `examples/upgrade-compatibility/artifacts/` are recorded in `tests/fixtures/SHA256SUMS` and verified in CI.
+
+- This manifest verifies that committed artifacts have not been modified or added without updating the manifest; it does **not** claim reproducible or byte-identical rebuilds.
+- When intentionally adding or updating a `.wasm` fixture or demo artifact, regenerate `tests/fixtures/SHA256SUMS` from the repository root:
+  ```sh
+  find tests/fixtures examples/upgrade-compatibility/artifacts -name '*.wasm' -type f | LC_ALL=C sort | xargs sha256sum > tests/fixtures/SHA256SUMS
+  ```
