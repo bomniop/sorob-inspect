@@ -27,6 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # tests/upgrade_demo_tests.rs runs scripts/run_upgrade_demo.py, which
+      # requires Python >= 3.8. Pin it instead of relying on the runner image.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: cargo test --locked
         run: cargo test --locked
 

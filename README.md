@@ -1046,6 +1046,10 @@ assume every value is identical to v0.2.0 for the same input.
   P29/P30 claim) is documented in `tests/corpus/README.md`. Public binaries
   are not copied into the repository, and release artifacts are not
   automatically deployed binaries.
+- A reproducible controlled upgrade demo (identical, additive, breaking, and
+  unknown, plus the Reflector release pair) is documented in
+  `examples/upgrade-compatibility/README.md`. It is not a deployment,
+  production test, adoption claim, or full upgrade-safety verifier.
 - Fixture provenance is documented in `tests/fixtures/README.md`. The committed
   UDT binaries were built from the original session's contract source, which is
   not embedded in the repo, so a rebuild is not guaranteed to be byte-identical
