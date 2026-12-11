@@ -1041,7 +1041,15 @@ assume every value is identical to v0.2.0 for the same input.
   element-expression `heap_type` (e.g. `Func`). Note the last two differ:
   `element_type` is a `RefType` Debug string, while `heap_type` is a
   `HeapType` Debug string.
-- No network access; purely local analysis.
+- The CLI binary performs purely local analysis and needs no network access.
+  Two optional manual scripts do use the network:
+  `scripts/validate_public_corpus.py` downloads the public release artifacts
+  in the corpus manifest, and the full `scripts/run_upgrade_demo.py`
+  downloads the Reflector release pair. Running the demo with `--local-only`
+  runs only the controlled local scenarios, without downloading release
+  artifacts. In the full demo, a download failure reports the Reflector pair
+  as `NOT TESTED` and exits 2, while a size or SHA-256 mismatch refuses the
+  unverified bytes and exits 3.
 - A manifest-first public release corpus (P20/P22/P27/P28; no public
   P29/P30 claim) is documented in `tests/corpus/README.md`. Public binaries
   are not copied into the repository, and release artifacts are not
@@ -1054,7 +1062,13 @@ assume every value is identical to v0.2.0 for the same input.
   UDT binaries were built from the original session's contract source, which is
   not embedded in the repo, so a rebuild is not guaranteed to be byte-identical
   (WASM layout varies with source and toolchain). Fixture integrity in CI is
-  enforced by decode + size checks, not byte equality.
+  enforced by decode + size checks for the committed fixtures, and
+  `tests/fixtures/protocol30.wasm` additionally gets a strict SHA-256 check
+  (`sha256sum --check --strict`) against
+  `b4fdfe790eb82447869c580996b7ae0aad5a0140ecc48b7bae7c23e66d7cfb24`.
+  The older fixtures are not hash-pinned. That SHA-256 check verifies the
+  committed Protocol 30 bytes have not changed; it does not prove that
+  rebuilding the fixture is byte-identical, which has not been demonstrated.
 
 ## Contributing
 

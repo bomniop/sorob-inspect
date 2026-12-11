@@ -38,7 +38,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 git diff --check
 ```
 
-CI runs the same checks plus fixture integrity (committed WASM fixtures must still decode and retain their committed sizes). If your change affects fixture behavior, do not modify fixture files without maintainer approval.
+CI runs the same checks plus fixture integrity (committed WASM fixtures must still decode and retain their committed sizes, and `tests/fixtures/protocol30.wasm` must also match its strict SHA-256 check; that verifies the committed bytes, not a byte-identical rebuild). If your change affects fixture behavior, do not modify fixture files without maintainer approval.
 
 ## Code and Compatibility Expectations
 
